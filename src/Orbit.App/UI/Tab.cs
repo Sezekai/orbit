@@ -154,7 +154,7 @@ public sealed class Tab
     private List<Entry> Sorted(IEnumerable<Entry> l)
     {
         if (Path != PathX.ThisPc && !Settings.I.ShowHidden) l = l.Where(e => !e.Hidden);
-        var list = l.ToList(); int dir = Spec.Desc ? -1 : 1; bool ff = Settings.I.FoldersFirst; var names = NaturalComparer.I; string g = Spec.Group;
+        var list = l.ToList(); if (Path == PathX.ThisPc && Spec.Sort == "name") return (Spec.Desc ? list.OrderByDescending(e => e.Path) : list.OrderBy(e => PathX.IsRemote(e.Path)).ThenBy(e => e.Path)).ToList(); int dir = Spec.Desc ? -1 : 1; bool ff = Settings.I.FoldersFirst; var names = NaturalComparer.I; string g = Spec.Group;
         int By(Entry a, Entry b) => Spec.Sort switch { "date" => a.Modified.CompareTo(b.Modified), "size" => SizeOf(a).CompareTo(SizeOf(b)), "type" => string.Compare(Kinds.Type(a), Kinds.Type(b), StringComparison.CurrentCultureIgnoreCase), "folder" => names.Compare(FolderOf(a), FolderOf(b)), _ => 0 };
         try
         {

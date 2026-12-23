@@ -35,7 +35,7 @@ public sealed class Engine
     public Job? Current { get; private set; }
     public Question? Pending { get; private set; }
     public List<Job> Queue { get { lock (_lock) return _queue.ToList(); } }
-    public bool Busy => Current is not null || Queue.Count > 0;
+    public bool Busy { get { lock (_lock) return Current is not null || _queue.Count > 0; } }
 
     public Job Add(JobSpec spec) => Enqueue(new Job { Spec = spec });
     private Job Enqueue(Job j)
@@ -67,7 +67,7 @@ public sealed class Engine
             KeepAwake?.Invoke(true);
             try { new Run(this, j).Go(); }
             catch (Exception e) { Log.Crash(e, "transferring"); Log.Error("The transfer stopped because of a problem in Orbit: " + e.Message); j.State = JobState.Stopped; j.Summary = "Stopped by a problem in Orbit: " + e.Message; }
-            Current = null;
+            lock (_lock) Current = null;
             if (Queue.Count == 0) KeepAwake?.Invoke(false);
             Changed?.Invoke(); Finished?.Invoke(j);
         }

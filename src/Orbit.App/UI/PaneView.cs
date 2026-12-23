@@ -17,6 +17,7 @@ public sealed class PaneView : Border
     public FileView View { get; } = new();
     private readonly DockPanel _head = new() { Height = 32, LastChildFill = true }, _pathRow = new() { Height = 32 };
     private readonly StackPanel _tabs = new() { Orientation = Orientation.Horizontal }, _crumbs = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _corner = new() { VerticalAlignment = VerticalAlignment.Top, BorderThickness = new(0, 0, 0, 1) };
     private readonly ScrollBar _bar = new() { Orientation = Orientation.Vertical };
     private readonly TextBox _edit = new() { Visibility = Visibility.Collapsed, Height = 26 }, _filter = new() { Width = 130, Height = 24, ToolTip = "Show only names with this in them (Ctrl+F). * and ? work too." };
     private readonly TextBlock _filterHint = Ui.Text("Filter", "faint", small: true), _count = Ui.Text("", "sec", small: true), _free = Ui.Text("", "faint", small: true), _msg = Ui.Text("", "sec", wrap: true);
@@ -44,14 +45,14 @@ public sealed class PaneView : Border
         cg.MouseLeftButtonDown += (_, e) => { Activate(); EditPath(); e.Handled = true; };
         g.Children.Add(pb.At(2)); _marks.Res(BackgroundProperty, "c.bars"); g.Children.Add(_marks.At(3));
 
-        var body = new Grid(); body.ColumnDefinitions.Add(new()); body.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); body.Children.Add(View); body.Children.Add(_bar.At(0, 1)); body.Children.Add(_over);
+        var body = new Grid(); body.ColumnDefinitions.Add(new()); body.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); body.Children.Add(View); body.Children.Add(_corner.At(0, 1)); body.Children.Add(_bar.At(0, 1)); body.Children.Add(_over);
         _retry = Ui.Btn("Try again", () => Tab.Load()); _empty = Ui.Col(_msg, _retry.M(0, 12)); _empty.HorizontalAlignment = HorizontalAlignment.Center; _empty.VerticalAlignment = VerticalAlignment.Center; _empty.MaxWidth = 360; _msg.TextAlignment = TextAlignment.Center; _retry.HorizontalAlignment = HorizontalAlignment.Center;
         body.Children.Add(_empty); g.Children.Add(body.At(4));
         var foot = new DockPanel { Height = 24, Margin = new(10, 0, 10, 0) }; foot.Children.Add(_free.Dock(Dock.Right)); foot.Children.Add(_count);
         g.Children.Add(new Border { Child = foot, BorderThickness = new(0, 1, 0, 0) }.Res(BorderBrushProperty, "c.line").At(5)); Child = g;
 
         PreviewMouseDown += (_, _) => Activate(); GotKeyboardFocus += (_, _) => Activate();
-        View.Scrolled += () => { _bar.Maximum = Math.Max(0, View.Total - View.Page); _bar.ViewportSize = View.Page; _bar.LargeChange = View.Page; _bar.SmallChange = 60; if (Math.Abs(_bar.Value - View.Offset) > 0.5) _bar.Value = View.Offset; _bar.Visibility = View.Total > View.Page + 1 ? Visibility.Visible : Visibility.Hidden; if (_rename is not null) EndRename(false); };
+        _corner.Res(BackgroundProperty, "c.bars").Res(BorderBrushProperty, "c.line"); View.Scrolled += () => { _corner.Height = View.HeadH; _corner.Visibility = View.HeadH > 0 ? Visibility.Visible : Visibility.Collapsed; _bar.Margin = new(0, View.HeadH, 0, 0); _bar.Maximum = Math.Max(0, View.Total - View.Page); _bar.ViewportSize = View.Page; _bar.LargeChange = View.Page; _bar.SmallChange = 60; if (Math.Abs(_bar.Value - View.Offset) > 0.5) _bar.Value = View.Offset; _bar.Visibility = View.Total > View.Page + 1 ? Visibility.Visible : Visibility.Hidden; if (_rename is not null) EndRename(false); };
         _bar.ValueChanged += (_, e) => { if (Math.Abs(e.NewValue - View.Offset) > 0.5) View.Offset = e.NewValue; };
         View.Opened += e => _w.Open(this, e); View.OpenedInNewTab += e => AddTab(Spec(e.Path), false); View.SelectionChanged += Selection; View.MenuAsked += p => _w.FileMenu(this);
         View.SortAsked += k => { if (Tab.Spec.Sort == k) Tab.Spec.Desc = !Tab.Spec.Desc; else { Tab.Spec.Sort = k; Tab.Spec.Desc = k is "date" or "size"; } Tab.Resort(); };
@@ -131,7 +132,7 @@ public sealed class PaneView : Border
         }
         // a long path shows its end
         _crumbs.HorizontalAlignment = HorizontalAlignment.Left;
-        void Fit(object? s, EventArgs e) { double room = ((FrameworkElement)_crumbs.Parent).ActualWidth; int i = 2; _crumbs.Measure(new(double.PositiveInfinity, 30)); while (_crumbs.DesiredSize.Width > room && room > 40 && i < _crumbs.Children.Count - 1) { _crumbs.Children[i].Visibility = Visibility.Collapsed; i++; _crumbs.Measure(new(double.PositiveInfinity, 30)); } }
+        void Fit(object? s, EventArgs e) { double room = ((FrameworkElement)_crumbs.Parent).ActualWidth; int i = 2; _crumbs.Measure(new(double.PositiveInfinity, 30)); while (_crumbs.DesiredSize.Width > room && room > 40 && i < _crumbs.Children.Count - 2) { _crumbs.Children[i].Visibility = _crumbs.Children[i + 1].Visibility = Visibility.Collapsed; i += 2; _crumbs.Measure(new(double.PositiveInfinity, 30)); } }
         Dispatcher.BeginInvoke(() => Fit(null, EventArgs.Empty), System.Windows.Threading.DispatcherPriority.Loaded);
     }
     protected override void OnRenderSizeChanged(SizeChangedInfo i) { base.OnRenderSizeChanged(i); if (i.WidthChanged) { Crumbs(); _filter.Width = i.NewSize.Width < 330 ? 70 : 130; } }

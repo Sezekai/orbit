@@ -51,7 +51,7 @@ public sealed class FileView : FrameworkElement
     // ---- where everything is ----
     private static double S => Themes.Current.TextSize;
     private double RowH => Themes.Current.RowHeight;
-    private double HeadH => Tab?.Spec.View == ViewMode.Details ? RowH + 2 : 0;
+    public double HeadH => Tab?.Spec.View == ViewMode.Details ? RowH + 2 : 0;
     private const double GroupH = 32;
     public double Total => _total;
     public double Page => Math.Max(0, ActualHeight - HeadH);
@@ -61,7 +61,7 @@ public sealed class FileView : FrameworkElement
         set { double v = Math.Max(0, Math.Min(value, Math.Max(0, _total - Page))); bool same = v == _offset; _offset = v; if (Tab is not null) Tab.Offset = v; if (!same) InvalidateVisual(); Scrolled?.Invoke(); }
     }
     protected override Size MeasureOverride(Size s) => new(double.IsInfinity(s.Width) ? 300 : s.Width, double.IsInfinity(s.Height) ? 300 : s.Height);
-    protected override void OnRenderSizeChanged(SizeChangedInfo i) { base.OnRenderSizeChanged(i); Layout_(); Offset = _offset; }
+    protected override void OnRenderSizeChanged(SizeChangedInfo i) { base.OnRenderSizeChanged(i); Layout_(); Offset = _offset; InvalidateVisual(); }
 
     private void Layout_()
     {
@@ -121,7 +121,7 @@ public sealed class FileView : FrameworkElement
         if (Tab?.Spec.Flat == true) keys.Add("folder");
         keys.AddRange(new[] { "date", "type", "size" });
         // narrow panes drop columns so the name stays readable
-        foreach (var k in new[] { "type", "date", "folder" }) if (w - keys.Sum(x => Widths[x]) < 170) keys.Remove(k);
+        foreach (var k in new[] { "type", "date", "folder", "size" }) if (w - keys.Sum(x => Widths[x]) < 160) keys.Remove(k);
         double name = Math.Max(60, w - keys.Sum(x => Widths[x]) - 4), at = name;
         var l = new List<(string, string, double, double)> { ("name", "Name", 0, name) };
         foreach (var k in keys) { l.Add((k, k switch { "folder" => "Folder", "date" => "Date modified", "type" => Tab?.Path == PathX.ThisPc ? "Space" : "Type", _ => "Size" }, at, Widths[k])); at += Widths[k]; }
