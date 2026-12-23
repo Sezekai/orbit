@@ -34,7 +34,7 @@ class _QuestionPageState extends State<QuestionPage> {
       const SizedBox(height: 4),
       SizedBox(height: 120, width: double.infinity, child: ClipRRect(borderRadius: BorderRadius.circular(6), child: ColoredBox(color: c('ground'), child: FileThumb(e, size: 120, fit: BoxFit.contain)))),
       const SizedBox(height: 4),
-      Text('${human(e.size)}${e.size > other.size ? ' (larger)' : ''}', style: TextStyle(fontSize: 13, fontWeight: e.size > other.size ? FontWeight.w600 : null)),
+      Text('${e.size != other.size && human(e.size) == human(other.size) ? '${e.size} bytes' : human(e.size)}${e.size > other.size ? ' (larger)' : ''}', style: TextStyle(fontSize: 13, fontWeight: e.size > other.size ? FontWeight.w600 : null)),
       Text('${when(e.modified)}${e.modified.isAfter(other.modified) ? ' (newer)' : ''}', style: TextStyle(fontSize: 12.5, color: c('sec'), fontWeight: e.modified.isAfter(other.modified) ? FontWeight.w600 : null)),
     ]),
   );

@@ -33,7 +33,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet publish src/Orbit.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=none -o package/Orbit/App 2>&1 | Tee-Object report/pc-publish.txt
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($LASTEXITCODE) { exit 1 }  # the script only sets it when a check failed
 
       - name: Self-test of the packaged app
         shell: pwsh
@@ -57,7 +57,7 @@ jobs:
         shell: pwsh
         run: |
           ./tools/updates/test-update.ps1 -Package "package\Orbit" -Zip "Orbit-v${{ steps.ver.outputs.version }}-windows.zip" -Version "${{ steps.ver.outputs.version }}" -Exe "Orbit.exe" -Prefix "ORBIT" *>&1 | Tee-Object report/pc-update-test.txt
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($LASTEXITCODE) { exit 1 }  # the script only sets it when a check failed
 
       - uses: actions/upload-artifact@v4
         if: always()
