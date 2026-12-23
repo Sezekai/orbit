@@ -1,0 +1,146 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+
+      - name: Version (from the .csproj)
+        id: ver
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content src/Orbit.App/Orbit.App.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force report | Out-Null
+          dotnet run --project tests/Orbit.Tests -c Release 2>&1 | Tee-Object report/pc-tests.txt
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::tests failed"; exit 1 }
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          dotnet publish src/Orbit.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=none -o package/Orbit/App 2>&1 | Tee-Object report/pc-publish.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Self-test of the packaged app
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'orbit-data'; $env:ORBIT_DATA = $data; $env:ORBIT_SHOTS = "$PWD\report"
+          $p = Start-Process package/Orbit/App/Orbit.exe -ArgumentList '--selftest' -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); $code = 9; "took more than 5 minutes" | Set-Content report/pc-timeout.txt } else { $code = $p.ExitCode }
+          Get-ChildItem (Join-Path $data 'logs') -File -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName "report/pc-$($_.Name -replace '\.log$','.txt')"; Get-Content $_.FullName }
+          if ($code -ne 0) { Write-Host "::error::the self-test failed (code $code)"; exit 1 }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"; $pkg = "package/Orbit/App"
+          Copy-Item tools/updates/apply-update.ps1 $pkg; Copy-Item THIRD-PARTY.md $pkg
+          $info = [ordered]@{ schema = 1; id = "orbit"; name = "Orbit"; version = $v; repo = "Sezekai/orbit"; exe = "Orbit.exe"; quitArg = "--quit"; windowsAsset = "-windows.zip"; androidAsset = "-android.apk"; androidPackage = "com.sezekai.orbit"; processNames = @() }
+          [IO.File]::WriteAllText((Join-Path $PWD "$pkg/app-info.json"), ($info | ConvertTo-Json))
+          Compress-Archive -Path package/Orbit -DestinationPath "Orbit-v$v-windows.zip"
+
+      - name: Test updating from inside the app, and --quit
+        shell: pwsh
+        run: |
+          ./tools/updates/test-update.ps1 -Package "package\Orbit" -Zip "Orbit-v${{ steps.ver.outputs.version }}-windows.zip" -Version "${{ steps.ver.outputs.version }}" -Exe "Orbit.exe" -Prefix "ORBIT" *>&1 | Tee-Object report/pc-update-test.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: report-pc, path: report/, retention-days: 2 }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: 'Orbit-*-windows.zip', retention-days: 2 }
+
+  phone:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: phone } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: 3.50.0, cache: true }
+      - name: Version (the PC app's, so both match)
+        id: ver
+        run: |
+          v=$(grep -oP '<Version>\K[0-9.]+' ../src/Orbit.App/Orbit.App.csproj | head -1); IFS=. read -r a b c <<< "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"; echo "code=$((a * 10000 + b * 100 + c))" >> "$GITHUB_OUTPUT"
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - name: Signing key
+        env:
+          K1: ${{ secrets.ORBIT_KEYSTORE_B64 }}
+          P1: ${{ secrets.ORBIT_KEYSTORE_PASSWORD }}
+          K2: ${{ secrets.ANDROID_KEYSTORE }}
+          P2: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          K3: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          K4: ${{ secrets.ORBIT_KEYSTORE }}
+          A2: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p ../report; key="${K1:-${K2:-${K3:-$K4}}}"; pass="${P1:-$P2}"
+          if [ -n "$key" ] && [ -n "$pass" ] && echo "$key" | base64 -d > "$RUNNER_TEMP/orbit.jks" && keytool -list -keystore "$RUNNER_TEMP/orbit.jks" -storepass "$pass" >/dev/null 2>&1; then
+            alias=$(keytool -list -keystore "$RUNNER_TEMP/orbit.jks" -storepass "$pass" | grep PrivateKeyEntry | head -1 | cut -d, -f1)
+            { echo "ORBIT_KEYSTORE_FILE=$RUNNER_TEMP/orbit.jks"; echo "ORBIT_KEYSTORE_PASS=$pass"; echo "ORBIT_KEY_ALIAS=${A2:-$alias}"; } >> "$GITHUB_ENV"
+            echo "signed with the release key" > ../report/phone-signing.txt
+          else
+            echo "NO KEY: key found: $([ -n "$key" ] && echo yes || echo no), password found: $([ -n "$pass" ] && echo yes || echo no)" > ../report/phone-signing.txt
+            echo "::warning::No usable signing key, so this APK can't be released."
+          fi
+          cat ../report/phone-signing.txt
+      - name: Build the APK
+        run: |
+          flutter build apk --release --target-platform android-arm64 --build-name=${{ steps.ver.outputs.version }} --build-number=${{ steps.ver.outputs.code }} --dart-define=ORBIT_VERSION=${{ steps.ver.outputs.version }}
+          cp build/app/outputs/flutter-apk/app-release.apk "../Orbit-v${{ steps.ver.outputs.version }}-android.apk"
+      - name: Pictures of every screen
+        if: always()
+        run: mkdir -p ../report && cp build/shots/*.png ../report/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: report-phone, path: report/, retention-days: 2 }
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: 'Orbit-*-android.apk', retention-days: 2 }
+
+  release:
+    needs: [pc, phone]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: 'report-*', path: report, merge-multiple: true }
+      - name: Self-test report (a separate pre-release, replaced each build)
+        run: |
+          echo "commit $GITHUB_SHA pc ${{ needs.pc.result }} phone ${{ needs.phone.result }}" > report/result.txt
+          gh release delete selftest --yes --cleanup-tag 2>/dev/null || true
+          gh release create selftest report/* --prerelease --target "$GITHUB_SHA" --title "Self-test report" --notes "Pictures and logs from the last build's self-test. Not a download."
+      - uses: actions/download-artifact@v4
+        if: github.ref == 'refs/heads/main' && needs.pc.result == 'success' && needs.phone.result == 'success'
+        with: { name: windows }
+      - uses: actions/download-artifact@v4
+        if: github.ref == 'refs/heads/main' && needs.pc.result == 'success' && needs.phone.result == 'success'
+        with: { name: android }
+      - name: Release
+        if: github.ref == 'refs/heads/main' && needs.pc.result == 'success' && needs.phone.result == 'success'
+        run: |
+          grep -q "signed with the release key" report/phone-signing.txt || { echo "::error::the APK isn't signed with the release key"; exit 1; }
+          v=$(grep -oP '<Version>\K[0-9.]+' src/Orbit.App/Orbit.App.csproj | head -1); tag="v$v"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "::notice::$tag is already out; raise the version to release again"; exit 0; fi
+          gh release create "$tag" Orbit-*-windows.zip Orbit-*-android.apk --target "$GITHUB_SHA" --title "Orbit $v" --notes-file "notes/$tag.md" --latest
