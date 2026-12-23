@@ -104,7 +104,14 @@ jobs:
           cat ../report/phone-signing.txt
       - name: Build the APK
         run: |
-          flutter build apk --release --target-platform android-arm64 --build-name=${{ steps.ver.outputs.version }} --build-number=${{ steps.ver.outputs.code }} --dart-define=ORBIT_VERSION=${{ steps.ver.outputs.version }}
+          set -o pipefail
+          for try in 1 2 3; do
+            if flutter build apk --release --target-platform android-arm64 --build-name=${{ steps.ver.outputs.version }} --build-number=${{ steps.ver.outputs.code }} --dart-define=ORBIT_VERSION=${{ steps.ver.outputs.version }} 2>&1 | tee "$RUNNER_TEMP/apk.txt"; then ok=1; break; fi
+            echo "::warning::APK build attempt $try failed"; sleep 20
+          done
+          # the report is public, so the key's password never goes in it
+          python3 -c "import os,sys;t=open(sys.argv[1]).read();p=os.environ.get('ORBIT_KEYSTORE_PASS','');print((t.replace(p,'***') if p else t)[-6000:])" "$RUNNER_TEMP/apk.txt" > ../report/phone-build.txt
+          [ -n "$ok" ]
           cp build/app/outputs/flutter-apk/app-release.apk "../Orbit-v${{ steps.ver.outputs.version }}-android.apk"
       - name: Pictures of every screen
         if: always()
