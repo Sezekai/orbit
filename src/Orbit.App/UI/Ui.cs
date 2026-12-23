@@ -81,9 +81,9 @@ public sealed class Overlay : Grid
     public bool Any => _open.Count > 0;
     public Overlay() { Visibility = Visibility.Collapsed; }
 
-    public Action Show(FrameworkElement content, Action? closed = null, bool sticky = false, bool card = true)
+    public Action Show(FrameworkElement content, Action? closed = null, bool sticky = false, bool card = true, bool dark = true)
     {
-        var dim = new Border { Background = new SolidColorBrush(Color.FromArgb(130, 0, 0, 0)) }; var layer = new Grid();
+        var dim = new Border { Background = new SolidColorBrush(Color.FromArgb((byte)(dark ? 130 : 1), 0, 0, 0)) }; var layer = new Grid();
         layer.Children.Add(dim); FrameworkElement c = card ? Ui.Card(content) : content; c.HorizontalAlignment = HorizontalAlignment.Center; c.VerticalAlignment = VerticalAlignment.Center; if (card) c.Margin = new(24); layer.Children.Add(c);
         KeyboardNavigation.SetTabNavigation(layer, KeyboardNavigationMode.Cycle); KeyboardNavigation.SetControlTabNavigation(layer, KeyboardNavigationMode.None);
         dim.MouseLeftButtonDown += (_, e) => { if (!sticky) Close(layer); e.Handled = true; };
@@ -99,12 +99,13 @@ public sealed class Overlay : Grid
     /// <summary>Closes the one on top. True when there was one.</summary>
     public bool Escape() { if (_open.Count == 0) return false; Close(_open.Peek().layer); return true; }
 
-    public Task<bool> Ask(string title, string text, string yes, bool danger = false, string no = "Cancel")
+    public Task<bool> Ask(string title, string text, string yes, bool danger = false, string no = "Cancel", FrameworkElement? more = null)
     {
         var t = new TaskCompletionSource<bool>(); Action close = () => { };
-        var go = Ui.Btn(yes, () => { t.TrySetResult(true); close(); }, "Primary"); go.IsDefault = true; if (danger) { go.Style = null; go.Res(Control.ForegroundProperty, "c.bad").Res(Control.BorderBrushProperty, "c.bad"); }
-        var row = Ui.Row(Ui.Btn(no, () => close()), go.M(8)); row.HorizontalAlignment = HorizontalAlignment.Right;
-        var p = Ui.Col(Ui.Title(title), Ui.Text(text, "sec", wrap: true).M(0, 8, 0, 18), row); p.Width = 440;
+        var go = Ui.Btn(yes, () => { t.TrySetResult(true); close(); }, "Primary"); go.IsDefault = true; if (danger) go.Style = Ui.S("Danger");
+        var back = Ui.Btn(no, () => close(), "Answer"); back.MinWidth = 88; go.MinWidth = 88; var row = Ui.Row(back, go.M(14)); row.HorizontalAlignment = HorizontalAlignment.Right; row.Margin = new(4, 0, 4, 4);
+        // the ring shows which button Enter presses; the arrow keys move it
+        KeyboardNavigation.SetDirectionalNavigation(row, KeyboardNavigationMode.Cycle); var p = Ui.Col(Ui.Title(title).Wrap(), Ui.Text(text, "sec", wrap: true).M(0, 8, 0, more is null ? 18 : 12)); if (more is not null) p.Children.Add(more.M(0, 0, 0, 18)); p.Children.Add(row); p.Width = 440;
         close = Show(p, () => t.TrySetResult(false)); Dispatcher.BeginInvoke(() => go.Focus(), System.Windows.Threading.DispatcherPriority.ContextIdle); return t.Task;
     }
     public Task<string?> AskText(string title, string text, string value, string yes, Func<string, string?>? check = null)

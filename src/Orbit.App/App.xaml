@@ -4,6 +4,7 @@
         <Style TargetType="ToolTip">
             <Setter Property="Background" Value="{DynamicResource c.popup}"/><Setter Property="Foreground" Value="{DynamicResource c.text}"/><Setter Property="BorderBrush" Value="{DynamicResource c.line2}"/>
             <Setter Property="FontFamily" Value="{DynamicResource f.ui}"/><Setter Property="FontSize" Value="{DynamicResource s.small}"/><Setter Property="Padding" Value="8,4"/><Setter Property="MaxWidth" Value="480"/>
+            <Style.Triggers><Trigger Property="HasContent" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
         </Style>
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource c.text}"/><Setter Property="Background" Value="{DynamicResource c.button}"/><Setter Property="BorderBrush" Value="{DynamicResource c.line2}"/>
@@ -30,6 +31,31 @@
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.88"/></Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource c.text}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value></Setter>
+        </Style>
+        <Style x:Key="Danger" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template"><Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid><Border x:Name="R" BorderThickness="2" BorderBrush="Transparent" CornerRadius="{DynamicResource r.control}" Margin="-4"/>
+                        <Border x:Name="B" Background="{DynamicResource c.danger}" CornerRadius="{DynamicResource r.control}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.88"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="R" Property="BorderBrush" Value="{DynamicResource c.text}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value></Setter>
+        </Style>
+        <Style x:Key="Answer" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Template"><Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid><Border x:Name="R" BorderThickness="2" BorderBrush="Transparent" CornerRadius="{DynamicResource r.control}" Margin="-4"/>
+                        <Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource r.control}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource c.hover}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="R" Property="BorderBrush" Value="{DynamicResource c.text}"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value></Setter>
@@ -93,6 +119,18 @@
                     </Grid>
                 </ControlTemplate>
             </Setter.Value></Setter>
+            <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Width" Value="Auto"/><Setter Property="MinWidth" Value="0"/><Setter Property="Height" Value="12"/>
+                <Setter Property="Template"><Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" Orientation="Horizontal">
+                                <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageLeftCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageRightCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
+                                <Track.Thumb><Thumb MinWidth="28"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{DynamicResource c.line2}" CornerRadius="4" Margin="1,2"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value></Setter></Trigger></Style.Triggers>
         </Style>
         <Style TargetType="Slider">
             <Setter Property="Height" Value="22"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="IsMoveToPointEnabled" Value="True"/>

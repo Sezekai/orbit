@@ -18,7 +18,7 @@ public sealed class PaneView : Border
     private readonly DockPanel _head = new() { Height = 32, LastChildFill = true }, _pathRow = new() { Height = 32 };
     private readonly StackPanel _tabs = new() { Orientation = Orientation.Horizontal }, _crumbs = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border _corner = new() { VerticalAlignment = VerticalAlignment.Top, BorderThickness = new(0, 0, 0, 1) };
-    private readonly ScrollBar _bar = new() { Orientation = Orientation.Vertical };
+    private readonly ScrollBar _bar = new() { Orientation = Orientation.Vertical }, _side = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
     private readonly TextBox _edit = new() { Visibility = Visibility.Collapsed, Height = 26 }, _filter = new() { Width = 130, Height = 24, ToolTip = "Show only names with this in them (Ctrl+F). * and ? work too." };
     private readonly TextBlock _filterHint = Ui.Text("Filter", "faint", small: true), _count = Ui.Text("", "sec", small: true), _free = Ui.Text("", "faint", small: true), _msg = Ui.Text("", "sec", wrap: true);
     private readonly StackPanel _empty; private readonly Button _retry; private readonly Border _top = new() { Height = 2 }; private readonly Canvas _over = new() { ClipToBounds = true };
@@ -29,12 +29,12 @@ public sealed class PaneView : Border
     public PaneView(MainWindow w, PaneSpec spec)
     {
         _w = w; this.Res(BackgroundProperty, "c.pane");
-        foreach (var t in spec.Tabs.Count > 0 ? spec.Tabs : new() { Settings.I.Default.Copy() }) AddTab(t.Copy(), false);
+        foreach (var t in spec.Tabs.Count > 0 ? spec.Tabs : new() { Settings.I.SpecFor(PathX.ThisPc) }) AddTab(t.Copy(), false);
         ActiveTab = Math.Clamp(spec.Active, 0, Tabs.Count - 1);
 
         var g = new Grid(); for (int i = 0; i < 6; i++) g.RowDefinitions.Add(new() { Height = i == 4 ? new(1, GridUnitType.Star) : GridLength.Auto });
         var hb = new Border { Child = _head }.Res(BackgroundProperty, "c.bars"); _close = Ui.Icon("\uE8BB", () => _w.ClosePane(this), "Close this pane (Ctrl+Shift+W)"); _close.FontSize = 9; _close.Width = 28; _close.Height = 26;
-        _head.Children.Add(_close.Dock(Dock.Right)); var plus = Ui.Icon("\uE710", () => { AddTab(Settings.I.Default.Copy()); }, "New tab (Ctrl+T)"); plus.FontSize = 10; plus.Width = 26; plus.Height = 26;
+        _head.Children.Add(_close.Dock(Dock.Right)); var plus = Ui.Icon("\uE710", () => { AddTab(Settings.I.SpecFor(PathX.ThisPc)); }, "New tab (Ctrl+T)"); plus.FontSize = 10; plus.Width = 26; plus.Height = 26;
         var strip = new ScrollViewer { Content = Ui.Row(_tabs, plus), HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         strip.PreviewMouseWheel += (_, e) => { strip.ScrollToHorizontalOffset(strip.HorizontalOffset - e.Delta / 2.0); e.Handled = true; }; _head.Children.Add(strip);
         g.Children.Add(_top); g.Children.Add(hb.At(1));
@@ -45,17 +45,18 @@ public sealed class PaneView : Border
         cg.MouseLeftButtonDown += (_, e) => { Activate(); EditPath(); e.Handled = true; };
         g.Children.Add(pb.At(2)); _marks.Res(BackgroundProperty, "c.bars"); g.Children.Add(_marks.At(3));
 
-        var body = new Grid(); body.ColumnDefinitions.Add(new()); body.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); body.Children.Add(View); body.Children.Add(_corner.At(0, 1)); body.Children.Add(_bar.At(0, 1)); body.Children.Add(_over);
+        var body = new Grid(); body.ColumnDefinitions.Add(new()); body.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); body.RowDefinitions.Add(new()); body.RowDefinitions.Add(new() { Height = GridLength.Auto }); body.Children.Add(_side.At(1)); body.Children.Add(View); body.Children.Add(_corner.At(0, 1)); body.Children.Add(_bar.At(0, 1)); body.Children.Add(_over);
         _retry = Ui.Btn("Try again", () => Tab.Load()); _empty = Ui.Col(_msg, _retry.M(0, 12)); _empty.HorizontalAlignment = HorizontalAlignment.Center; _empty.VerticalAlignment = VerticalAlignment.Center; _empty.MaxWidth = 360; _msg.TextAlignment = TextAlignment.Center; _retry.HorizontalAlignment = HorizontalAlignment.Center;
         body.Children.Add(_empty); g.Children.Add(body.At(4));
         var foot = new DockPanel { Height = 24, Margin = new(10, 0, 10, 0) }; foot.Children.Add(_free.Dock(Dock.Right)); foot.Children.Add(_count);
         g.Children.Add(new Border { Child = foot, BorderThickness = new(0, 1, 0, 0) }.Res(BorderBrushProperty, "c.line").At(5)); Child = g;
 
         PreviewMouseDown += (_, _) => Activate(); GotKeyboardFocus += (_, _) => Activate();
-        _corner.Res(BackgroundProperty, "c.bars").Res(BorderBrushProperty, "c.line"); View.Scrolled += () => { _corner.Height = View.HeadH; _corner.Visibility = View.HeadH > 0 ? Visibility.Visible : Visibility.Collapsed; _bar.Margin = new(0, View.HeadH, 0, 0); _bar.Maximum = Math.Max(0, View.Total - View.Page); _bar.ViewportSize = View.Page; _bar.LargeChange = View.Page; _bar.SmallChange = 60; if (Math.Abs(_bar.Value - View.Offset) > 0.5) _bar.Value = View.Offset; _bar.Visibility = View.Total > View.Page + 1 ? Visibility.Visible : Visibility.Hidden; if (_rename is not null) EndRename(false); };
+        _corner.Res(BackgroundProperty, "c.bars").Res(BorderBrushProperty, "c.line"); View.Scrolled += () => { _corner.Height = View.HeadH; _corner.Visibility = View.HeadH > 0 ? Visibility.Visible : Visibility.Collapsed; _bar.Margin = new(0, View.HeadH, 0, 0); _bar.Maximum = Math.Max(0, View.Total - View.Page); _bar.ViewportSize = View.Page; _bar.LargeChange = View.Page; _bar.SmallChange = 60; if (Math.Abs(_bar.Value - View.Offset) > 0.5) _bar.Value = View.Offset; _bar.Visibility = View.Total > View.Page + 1 ? Visibility.Visible : Visibility.Hidden; _side.Maximum = View.SideMost; _side.ViewportSize = _side.LargeChange = Math.Max(1, View.ActualWidth); _side.SmallChange = 40; if (Math.Abs(_side.Value - View.Side) > 0.5) _side.Value = View.Side; _side.Visibility = View.SideMost > 0.5 ? Visibility.Visible : Visibility.Collapsed; if (_rename is not null) EndRename(false); };
         _bar.ValueChanged += (_, e) => { if (Math.Abs(e.NewValue - View.Offset) > 0.5) View.Offset = e.NewValue; };
+        _side.ValueChanged += (_, e) => View.Side = e.NewValue; View.HeadMenuAsked += HeadMenu;
         View.Opened += e => _w.Open(this, e); View.OpenedInNewTab += e => AddTab(Spec(e.Path), false); View.SelectionChanged += Selection; View.MenuAsked += p => _w.FileMenu(this);
-        View.SortAsked += k => { if (Tab.Spec.Sort == k) Tab.Spec.Desc = !Tab.Spec.Desc; else { Tab.Spec.Sort = k; Tab.Spec.Desc = k is "date" or "size"; } Tab.Resort(); };
+        View.SortAsked += k => { if (Tab.Spec.Sort == k) Tab.Spec.Desc = !Tab.Spec.Desc; else { Tab.Spec.Sort = k; Tab.Spec.Desc = k is "date" or "size" or "items"; } Tab.Resort(); };
         View.Dropped += (f, what, move) => _w.Transfer(what, f, move); View.PreviewAsked += () => _w.QuickLook(this);
         View.SizeAsked += Bigger;
         _filter.TextChanged += (_, _) => { _filterHint.Visibility = _filter.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible; if (_filter.Text.Trim() != Tab.Filter) { Tab.SetFilter(_filter.Text); View.Offset = 0; } };
@@ -66,7 +67,7 @@ public sealed class PaneView : Border
     }
 
     public PaneSpec ToSpec() => new() { Tabs = Tabs.Select(t => t.Spec.Copy()).ToList(), Active = ActiveTab };
-    private TabSpec Spec(string path) { var s = Tab.Spec.Copy(); s.Path = path; s.Flat = false; return s; }
+    private static TabSpec Spec(string path) => Settings.I.SpecFor(path);
 
     // ---- tabs ----
     public void AddTab(TabSpec s, bool show = true)
@@ -113,7 +114,7 @@ public sealed class PaneView : Border
     }
     private void Selection()
     {
-        var sel = Tab.SelectedEntries(); int n = Tab.Items.Count; long size = sel.Where(e => !e.IsDir).Sum(e => Math.Max(0, e.Size));
+        var sel = Tab.SelectedEntries(); int n = Tab.Items.Count; long size = sel.Sum(e => Math.Max(0, Tab.SizeOf(e))); if (Tab.Spec.Sizes && Tab.Path != PathX.ThisPc) foreach (var e in sel.Where(e => e.IsDir && Tab.SizeOf(e) < 0).Take(3).Reverse()) Platform.Folders.Ask(e.Path);
         _count.Text = (Tab.Loading ? "Reading… " : "") + (Tab.Filter.Length > 0 ? $"{n:N0} of {Human.Count(Tab.AllCount, "item")}" : Human.Count(n, "item")) + (sel.Count > 0 ? $"   ·   {sel.Count:N0} selected" + (size > 0 ? ", " + Human.Size(size) : "") : "") + (Tab.Spec.Flat ? "   ·   flat view" : "");
         _w.SelectionChanged(this);
     }
@@ -148,13 +149,22 @@ public sealed class PaneView : Border
     }
 
     // ---- views ----
-    private static readonly int[] SizesList = { 48, 64, 80, 96, 128, 160, 200, 256, 320 };
-    public void SetView(ViewMode v, int size = 0) { Tab.Spec.View = v; if (size > 0) Tab.Spec.IconSize = size; int f = Tab.Focus; View.Show(Tab); View.BringIntoView(f); _w.TabChanged(this); }
-    private void Bigger(int by)
+    /// <summary>Every size the mouse wheel goes through: small steps at small sizes, and never more than a tenth.</summary>
+    public static readonly int[] SizesList = Steps(); private static int[] Steps() { var l = new List<int>(); for (double s = 32; s < 512; s += Math.Max(6, s * 0.08)) l.Add((int)Math.Round(s / 2) * 2); l.Add(512); return l.ToArray(); }
+    public void SetView(ViewMode v, int size = 0) { if (_rename is not null) EndRename(false); View.Zoom(() => { Tab.Spec.View = v; if (size > 0) Tab.Spec.IconSize = size; }); }
+    /// <summary>One notch of the wheel: one size up or down, and below the smallest pictures the list, then details.</summary>
+    internal void Bigger(int by)
     {
-        var s = Tab.Spec; if (s.View == ViewMode.Details) { if (by > 0) SetView(ViewMode.List); return; } if (s.View == ViewMode.List) { SetView(by > 0 ? ViewMode.Icons : ViewMode.Details, 48); return; }
-        int i = Array.FindIndex(SizesList, x => x >= s.IconSize) + by; if (i < 0) SetView(ViewMode.List); else SetView(ViewMode.Icons, SizesList[Math.Min(i, SizesList.Length - 1)]);
+        var s = Tab.Spec; if (s.View == ViewMode.Details) { if (by > 0) SetView(ViewMode.List); return; } if (s.View == ViewMode.List) { if (by > 0) SetView(ViewMode.Icons, SizesList[0]); else SetView(ViewMode.Details); return; }
+        int i = by > 0 ? Array.FindIndex(SizesList, x => x > s.IconSize) : Array.FindLastIndex(SizesList, x => x < s.IconSize); if (i >= 0) SetView(ViewMode.Icons, SizesList[i]); else if (by < 0) SetView(ViewMode.List);
     }
+    private void HeadMenu()
+    {
+        var s = Tab.Spec; var m = new ContextMenu(); foreach (var (k, label) in FileView.AllColumns) m.Items.Add(Ui.Item(label, () => { if (!s.Columns.Remove(k)) s.Columns.Add(k); View.Refresh(); }, on: s.Columns.Contains(k)));
+        m.Items.Add(new Separator()); m.Items.Add(Ui.Item("Usual columns and widths", () => { var u = new TabSpec(); s.Columns = u.Columns; s.Widths = u.Widths; s.WideAt = 0; View.Refresh(); })); m.Items.Add(new Separator()); foreach (var i in _w.SaveViewItems()) m.Items.Add(i); m.IsOpen = true;
+    }
+    /// <summary>The folder's own saved view, or the default.</summary>
+    public void UseSaved() { bool flat = Tab.Spec.Flat; Tab.Spec.LookLike(Settings.I.SpecFor(Tab.Path)); View.Show(Tab); if (flat != Tab.Spec.Flat) Tab.Load(); else Tab.Resort(); }
     public void ToggleFlat() { if (Tab.Path == PathX.ThisPc) return; Tab.Spec.Flat = !Tab.Spec.Flat; if (!Tab.Spec.Flat && Tab.Spec.Sort == "folder") Tab.Spec.Sort = "name"; Tab.Load(); }
 
     // ---- comparing ----

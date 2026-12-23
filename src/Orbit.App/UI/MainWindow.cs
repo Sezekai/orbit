@@ -129,7 +129,7 @@ public sealed partial class MainWindow : Window
         Task.Run(() => { var u = (Fs.Usb as UsbFs)?.Scan() ?? new(); string s = string.Join("|", System.IO.DriveInfo.GetDrives().Where(d => { try { return d.IsReady; } catch { return false; } }).Select(d => d.Name)) + string.Join("|", u) + string.Join("|", Phone.Phones.List().Select(p => p.Id + Phone.Phones.Online(p))); Dispatcher.BeginInvoke(() => { if (s != _devices) { _devices = s; Sidebar(); ReloadPc(); } }); });
     }
     private void ReloadPc() { foreach (var p in Panes) foreach (var t in p.Tabs) if (t.Path == PathX.ThisPc || t.Problem is not null && PathX.IsRemote(t.Path)) t.Soon(); }
-    private void Touch(string folder) { foreach (var p in Panes) foreach (var t in p.Tabs) if (PathX.Same(t.Path, folder) || t.Spec.Flat && PathX.IsInside(folder, t.Path)) t.Soon(); }
+    private void Touch(string folder) { Folders.Forget(folder); foreach (var k in _branches.Keys.Where(k => PathX.Same(k, folder)).ToList()) Branch(k, true); foreach (var p in Panes) foreach (var t in p.Tabs) if (PathX.Same(t.Path, folder) || t.Spec.Flat && PathX.IsInside(folder, t.Path)) t.Soon(); }
 
     // ---- panes ----
     public LayoutSpec Layout(string name) => new() { Name = name, Panes = Panes.Select(p => p.ToSpec()).ToList(), Active = Panes.IndexOf(Active) };
@@ -141,7 +141,7 @@ public sealed partial class MainWindow : Window
     public void AddPane(string? path = null)
     {
         if (Panes.Count >= 12) { Toast("Twelve panes is the most Orbit opens at once."); return; }
-        var s = Active.Tab.Spec.Copy(); s.Flat = false; if (path is not null) s.Path = path; var p = Make(new() { Tabs = { s } }); Panes.Insert(Panes.IndexOf(Active) + 1, p); Arrange(); Activate(p, true); p.View.Focus();
+        var s = path is null || PathX.Same(path, Active.Tab.Path) ? Active.Tab.Spec.Copy() : Settings.I.SpecFor(path); var p = Make(new() { Tabs = { s } }); Panes.Insert(Panes.IndexOf(Active) + 1, p); Arrange(); Activate(p, true); p.View.Focus();
     }
     public void ClosePane(PaneView p) { if (Panes.Count == 1) return; int i = Panes.IndexOf(p); p.CloseAll(); Panes.Remove(p); if (Active == p) Active = Panes[Math.Min(i, Panes.Count - 1)]; Arrange(); Activate(Active, true); Active.View.Focus(); }
     /// <summary>One to three side by side; four or more in a grid.</summary>
@@ -177,33 +177,67 @@ public sealed partial class MainWindow : Window
     }
 
     // ---- sidebar ----
-    private readonly List<(Button b, string path)> _links = new();
-    private void Mark() { foreach (var (b, p) in _links) if (PathX.Same(p, Active.Tab.Path)) b.Res(BackgroundProperty, "c.select"); else b.Background = Brushes.Transparent; }
+    private readonly List<(Border row, string path)> _links = new(); private readonly Dictionary<string, List<(Entry e, bool more)>?> _branches = new(StringComparer.OrdinalIgnoreCase);
+    private void Mark() { foreach (var (b, p) in _links) if (PathX.Same(p, Active.Tab.Path)) b.Res(BackgroundProperty, "c.select"); else b.SetResourceReference(BackgroundProperty, b.IsMouseOver ? "c.hover" : "c.side"); }
+    private static bool IsOpen(string key) => Settings.I.Expanded.Contains(key);
+
+    /// <summary>Reads the folders inside one, away from the window, and shows them when they're there.</summary>
+    private void Branch(string path, bool again = false)
+    {
+        if (_branches.ContainsKey(path) && !again) return; if (!again) _branches[path] = null;
+        Task.Run(() =>
+        {
+            var l = new List<(Entry, bool)>();
+            try { foreach (var e in Fs.For(path).List(path).Where(e => e.IsDir && !e.Hidden).OrderBy(e => e.Name, NaturalComparer.I).Take(400)) l.Add((e, HasFolders(e.Path))); } catch { }
+            Dispatcher.BeginInvoke(() => { if (_branches.TryGetValue(path, out var was) && was is not null && was.Select(x => (x.e.Path, x.more)).SequenceEqual(l.Select(x => (x.Item1.Path, x.Item2)))) return; _branches[path] = l; Sidebar(); });
+        });
+    }
+    private static bool HasFolders(string path)
+    {
+        if (!PathX.IsLocal(path)) return true;
+        try { return new System.IO.Enumeration.FileSystemEnumerable<bool>(path, (ref System.IO.Enumeration.FileSystemEntry e) => true, new System.IO.EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = System.IO.FileAttributes.Hidden | System.IO.FileAttributes.System }) { ShouldIncludePredicate = (ref System.IO.Enumeration.FileSystemEntry e) => e.IsDirectory }.Any(); } catch { return false; }
+    }
+    private void Expand(string key, string path, bool open) { Settings.I.Expanded.Remove(key); if (open) { Settings.I.Expanded.Add(key); Branch(path, _branches.ContainsKey(path)); } Settings.I.Save(); Sidebar(); }
+
     private void Sidebar()
     {
-        _side.Children.Clear(); _links.Clear(); if (Active is null) return;
+        double at = _sideBox.Child is ScrollViewer sv0 ? sv0.VerticalOffset : 0; _side.Children.Clear(); _links.Clear(); if (Active is null) return; double high = Math.Max(26, Themes.Current.RowHeight + 2);
         void Head(string s) => _side.Children.Add(Ui.Text(s, "faint", small: true).M(8, 10, 0, 3));
-        Button Row(string name, string glyph, string colour, Action go, string? tip = null, UIElement? extra = null)
+        Button Row(string name, string glyph, string colour, Action go, string? tip = null)
         {
-            var d = new DockPanel(); var g = Ui.Glyph(glyph, 14, colour); g.Width = 20; d.Children.Add(g.Dock(Dock.Left)); if (extra is not null) d.Children.Add(extra.Dock(Dock.Right)); d.Children.Add(Ui.Text(name).M(7));
-            var b = new Button { Content = d, Style = Ui.S("Flat"), HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new(8, 0, 6, 0), Height = Math.Max(26, Themes.Current.RowHeight + 1), ToolTip = tip, Focusable = false }; b.Click += (_, _) => go(); _side.Children.Add(b); return b;
+            var d = new DockPanel(); var g = Ui.Glyph(glyph, 14, colour); g.Width = 20; d.Children.Add(g.M(18).Dock(Dock.Left)); d.Children.Add(Ui.Text(name).M(7));
+            var b = new Button { Content = d, Style = Ui.S("Flat"), HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new(2, 0, 6, 0), Height = high, ToolTip = tip, Focusable = false }; b.Click += (_, _) => go(); _side.Children.Add(b); return b;
         }
-        void Place(string name, string path, string glyph, string colour, bool pinned = false, UIElement? extra = null)
+        // one place: an arrow to open it up, its picture, its name, and for a drive how full it is, all inside the same highlight
+        void Place(string name, string path, string glyph, string colour, bool pinned = false, string? note = null, double used = -1, string? space = null, string section = "", int deep = 0, bool more = true)
         {
-            var b = Row(name, glyph, colour, () => { if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) AddPane(path); else { GoTo(Active, path); Active.View.Focus(); } }, PaneView.Shown(path) + "\nCtrl+click opens it in a new pane", extra); _links.Add((b, path)); b.AllowDrop = true;
-            b.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { var s = Active.Tab.Spec.Copy(); s.Path = path; s.Flat = false; Active.AddTab(s); } };
-            b.DragOver += (_, e) => { var w = Clips.Read(e.Data); e.Effects = w.Length == 0 || path == PathX.ThisPc ? DragDropEffects.None : Clips.IsMove(e, w, path) ? DragDropEffects.Move : DragDropEffects.Copy; e.Handled = true; }; b.Drop += (_, e) => { var w = Clips.Read(e.Data); bool mv = Clips.IsMove(e, w, path); e.Handled = true; if (w.Length > 0 && path != PathX.ThisPc) Transfer(w, path, mv); };
-            var m = new ContextMenu(); m.Items.Add(Ui.Item("Open in new tab", () => { var s = Active.Tab.Spec.Copy(); s.Path = path; s.Flat = false; Active.AddTab(s); })); m.Items.Add(Ui.Item("Open in new pane", () => AddPane(path)));
-            if (pinned) { m.Items.Add(new Separator()); int i = Settings.I.Pinned.IndexOf(path); m.Items.Add(Ui.Item("Move up", () => { Swap(i, i - 1); }, enabled: i > 0)); m.Items.Add(Ui.Item("Move down", () => { Swap(i, i + 1); }, enabled: i < Settings.I.Pinned.Count - 1)); m.Items.Add(Ui.Item("Unpin", () => Pin(path, false), glyph: "\uE77A")); } else if (path != PathX.ThisPc && !Settings.I.Pinned.Contains(path)) m.Items.Add(Ui.Item("Pin", () => Pin(path, true), glyph: "\uE718")); b.ContextMenu = m;
+            string key = section + "|" + path; bool open = more && IsOpen(key); var line = new DockPanel { Height = high };
+            var arrow = new Border { Width = 18, Background = Brushes.Transparent, Child = Ui.Glyph(open ? "\uE70D" : "\uE76C", 8, "faint"), Visibility = more ? Visibility.Visible : Visibility.Hidden, ToolTip = open ? "Close" : "Show the folders inside" }; arrow.MouseLeftButtonDown += (_, e) => { e.Handled = true; Expand(key, path, !open); }; line.Children.Add(arrow.Dock(Dock.Left));
+            FrameworkElement g; if (glyph == "folder") g = new FolderMark { Width = 16, Height = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new(2, 0, 2, 0) }; else { g = Ui.Glyph(glyph, 14, colour); g.Width = 20; } line.Children.Add(g.Dock(Dock.Left));
+            if (note is { Length: > 0 }) line.Children.Add(Ui.Text(note, "faint", small: true).Dock(Dock.Right)); line.Children.Add(Ui.Text(name).M(7)); var all = Ui.Col(line);
+            if (used >= 0) { var bar = new Grid { Height = 4, Margin = new(45, -1, 8, 6) }; bar.ColumnDefinitions.Add(new() { Width = new(used, GridUnitType.Star) }); bar.ColumnDefinitions.Add(new() { Width = new(1 - used, GridUnitType.Star) }); bar.Children.Add(new Border { CornerRadius = new(2) }.Res(Border.BackgroundProperty, "c.line2").At(0, 0, 1, 2)); bar.Children.Add(new Border { CornerRadius = new(2) }.Res(Border.BackgroundProperty, used > 0.8 ? "c.danger" : "c.space")); all.Children.Add(bar); }
+            var b = new Border { Child = all, Padding = new(2 + Math.Min(deep, 9) * 13, 0, 6, 0), ToolTip = PaneView.Shown(path) + (space is null ? "" : "\n" + space) + "\nCtrl+click opens it in a new pane", AllowDrop = true, Focusable = false }.Res(Border.CornerRadiusProperty, "r.control"); _links.Add((b, path)); _side.Children.Add(b);
+            b.MouseEnter += (_, _) => Mark(); b.MouseLeave += (_, _) => Mark();
+            bool down = false; b.MouseLeftButtonDown += (_, _) => down = true; b.MouseLeave += (_, _) => down = false;
+            b.MouseLeftButtonUp += (_, _) => { if (!down) return; down = false; if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) AddPane(path); else { GoTo(Active, path); Active.View.Focus(); } };
+            b.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) Active.AddTab(Settings.I.SpecFor(path)); else if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2 && more && !open) Expand(key, path, true); };
+            b.DragOver += (_, e) => { var w = Clips.Read(e.Data); e.Effects = w.Length == 0 || path == PathX.ThisPc ? DragDropEffects.None : Clips.IsMove(e, w, path) ? DragDropEffects.Move : DragDropEffects.Copy; if (e.Effects != DragDropEffects.None) b.Res(BackgroundProperty, "c.hover"); e.Handled = true; }; b.DragLeave += (_, _) => Mark(); b.Drop += (_, e) => { Mark(); var w = Clips.Read(e.Data); bool mv = Clips.IsMove(e, w, path); e.Handled = true; if (w.Length > 0 && path != PathX.ThisPc) Transfer(w, path, mv); };
+            b.ContextMenuOpening += (_, _) =>
+            {
+                var m = new ContextMenu(); m.Items.Add(Ui.Item("Open in new tab", () => Active.AddTab(Settings.I.SpecFor(path)))); m.Items.Add(Ui.Item("Open in new pane", () => AddPane(path))); if (more) m.Items.Add(Ui.Item(open ? "Close" : "Show the folders inside", () => Expand(key, path, !open)));
+                if (pinned) { m.Items.Add(new Separator()); int i = Settings.I.Pinned.IndexOf(path); m.Items.Add(Ui.Item("Move up", () => { Swap(i, i - 1); }, enabled: i > 0)); m.Items.Add(Ui.Item("Move down", () => { Swap(i, i + 1); }, enabled: i < Settings.I.Pinned.Count - 1)); m.Items.Add(Ui.Item("Unpin", () => Pin(path, false), glyph: "\uE77A")); } else if (path != PathX.ThisPc && !Settings.I.Pinned.Contains(path)) m.Items.Add(Ui.Item("Pin", () => Pin(path, true), glyph: "\uE718")); b.ContextMenu = m;
+            }; b.ContextMenu = new ContextMenu();
+            if (!open) return; Branch(path); if (_branches.GetValueOrDefault(path) is not { } kids) { _side.Children.Add(Ui.Text("Reading…", "faint", small: true).M(45 + deep * 13, 3, 0, 4)); return; }
+            if (kids.Count == 0) _side.Children.Add(Ui.Text("No folders inside", "faint", small: true).M(45 + deep * 13, 3, 0, 4)); foreach (var (e, sub) in kids) Place(e.Name, e.Path, "folder", "folder", section: section, deep: deep + 1, more: sub); if (kids.Count == 400) _side.Children.Add(Ui.Text("Only the first 400 are listed", "faint", small: true).M(45 + deep * 13, 3, 0, 4));
         }
-        Head("Pinned"); if (Settings.I.Pinned.Count == 0) _side.Children.Add(Ui.Text("Right-click a folder and choose Pin, or drop one here.", "faint", small: true, wrap: true).M(8, 2, 6, 4)); foreach (var p in Settings.I.Pinned) Place(PathX.Name(p) is { Length: > 0 } n && PathX.Parent(p) != PathX.ThisPc ? n : Tab.DriveName(p), p, "\uE8D5", "folder", true);
-        Head("This PC"); Place("This PC", PathX.ThisPc, "\uE977", "sec"); foreach (var (n, p, g) in Shell.KnownFolders()) Place(n, p, g, "document");
-        foreach (var d in System.IO.DriveInfo.GetDrives()) try { if (!d.IsReady) continue; double used = d.TotalSize > 0 ? 1 - (double)d.AvailableFreeSpace / d.TotalSize : 0; Place(Tab.DriveName(d.Name), d.Name, d.DriveType == System.IO.DriveType.Removable ? "\uE88E" : "\uEDA2", "sec"); var bar = new Grid { Height = 3, Margin = new(35, -2, 10, 4), ToolTip = $"{Human.Size(d.AvailableFreeSpace)} free of {Human.Size(d.TotalSize)}" }; bar.ColumnDefinitions.Add(new() { Width = new(used, GridUnitType.Star) }); bar.ColumnDefinitions.Add(new() { Width = new(1 - used, GridUnitType.Star) }); bar.Children.Add(new Border().Res(Border.BackgroundProperty, used > 0.92 ? "c.warn" : "c.faint")); bar.Children.Add(new Border().Res(Border.BackgroundProperty, "c.line2").At(0, 1)); _side.Children.Add(bar); } catch { }
-        var usb = (Fs.Usb as UsbFs)?.Known() ?? new(); var wifi = Phone.Phones.List(); Head("Phones"); foreach (var (k, n) in usb) Place(n, "usb://" + k, "\uE88E", "picture"); foreach (var p in wifi) { Place(p.Name, "wifi://" + p.Id, "\uE701", Phone.Phones.Online(p) ? "picture" : "faint", extra: Ui.Text(Phone.Phones.Online(p) ? "" : "away", "faint", small: true)); }
+        Head("Pinned"); if (Settings.I.Pinned.Count == 0) _side.Children.Add(Ui.Text("Right-click a folder and choose Pin, or drop one here.", "faint", small: true, wrap: true).M(8, 2, 6, 4)); foreach (var p in Settings.I.Pinned) Place(PathX.Name(p) is { Length: > 0 } n && PathX.Parent(p) != PathX.ThisPc ? n : Tab.DriveName(p), p, "folder", "folder", true, section: "pin");
+        Head("This PC"); Place("This PC", PathX.ThisPc, "\uE977", "sec", more: false); foreach (var (n, p, g) in Shell.KnownFolders()) Place(n, p, g, "document", section: "known");
+        foreach (var d in System.IO.DriveInfo.GetDrives()) try { if (!d.IsReady) continue; double used = d.TotalSize > 0 ? 1 - (double)d.AvailableFreeSpace / d.TotalSize : 0; Place(Tab.DriveName(d.Name), d.Name, d.DriveType == System.IO.DriveType.Removable ? "\uE88E" : "\uEDA2", "sec", used: used, space: $"{Human.Size(d.AvailableFreeSpace)} free of {Human.Size(d.TotalSize)}", section: "drive"); } catch { }
+        var usb = (Fs.Usb as UsbFs)?.Known() ?? new(); var wifi = Phone.Phones.List(); Head("Phones"); foreach (var (k, n) in usb) Place(n, "usb://" + k, "\uE88E", "picture", section: "phone"); foreach (var p in wifi) { bool on = Phone.Phones.Online(p); Place(p.Name, "wifi://" + p.Id, "\uE701", on ? "picture" : "faint", note: on ? "" : "away", section: "phone", more: on); }
         if (wifi.Count == 0) Row("Connect over Wi-Fi…", "\uE701", "faint", () => ShowSettings("Phone"));
         if (Settings.I.Layouts.Count > 0) { Head("Layouts"); foreach (var l in Settings.I.Layouts) { var b = Row(l.Name, "\uE8A9", "sec", () => OpenLayout(l), "Open these panes and folders"); var m = new ContextMenu(); m.Items.Add(Ui.Item("Save the panes open now as this layout", () => { var n = Layout(l.Name); l.Panes = n.Panes; l.Active = n.Active; Settings.I.Save(); Toast($"Saved {l.Name}."); })); m.Items.Add(Ui.Item("Remove", () => { Settings.I.Layouts.Remove(l); Settings.I.Save(); Sidebar(); })); b.ContextMenu = m; } }
         Head("Shelf"); int sc = Settings.I.Shelf.Count; var sb = Row(sc == 0 ? "Drop files here" : Human.Count(sc, "item"), "\uE7B8", sc == 0 ? "faint" : "accent", ShowShelf, "Collect files from different folders, then move them all together"); sb.AllowDrop = true; sb.DragOver += (_, e) => { e.Effects = Clips.Read(e.Data).Length > 0 ? DragDropEffects.Copy | DragDropEffects.Move & e.AllowedEffects : DragDropEffects.None; e.Handled = true; }; sb.Drop += (_, e) => { AddToShelf(Clips.Read(e.Data)); e.Effects = DragDropEffects.None; e.Handled = true; };
-        Mark();
+        Mark(); if (at > 0 && _sideBox.Child is ScrollViewer sv) Dispatcher.BeginInvoke(() => sv.ScrollToVerticalOffset(at), DispatcherPriority.Loaded);
     }
     private void Swap(int a, int b) { var l = Settings.I.Pinned; (l[a], l[b]) = (l[b], l[a]); Settings.I.Save(); Sidebar(); }
     public void Pin(string p, bool on) { Settings.I.Pinned.RemoveAll(x => PathX.Same(x, p)); if (on) Settings.I.Pinned.Add(p); Settings.I.Save(); Sidebar(); }

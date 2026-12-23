@@ -95,6 +95,9 @@ public sealed class Job
     public string Note { get; internal set; } = "";
     public string Summary { get; internal set; } = "";
     public ConcurrentQueue<ItemResult> Problems { get; } = new();
+    /// <summary>How far along each problem happened, from 0 to 1, for the marks on the progress bar.</summary>
+    public ConcurrentQueue<double> Marks { get; } = new();
+    internal void Mark() => Marks.Enqueue(Math.Clamp(Units / Math.Max(1, UnitsTotal), 0, 1));
     public bool Resumed { get; internal set; }
 
     internal readonly CancellationTokenSource Cts = new();

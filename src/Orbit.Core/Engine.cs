@@ -142,7 +142,7 @@ public sealed class Engine
             {
                 case Outcome.Done: j.DoneCount++; Log.Good($"{(S.UndoOf is not null ? "Put back" : S.Kind switch { JobKind.Copy => "Copied", JobKind.Move => "Moved", JobKind.Delete => "Deleted", _ => "Renamed" })}: {PathX.Name(r.From)}{(r.Reason is null ? "" : " (" + r.Reason + ")")}"); break;
                 case Outcome.Skipped: j.SkippedCount++; Log.Info($"Skipped: {PathX.Name(r.From)} ({r.Reason})"); break;
-                default: j.FailedCount++; j.Problems.Enqueue(r); Log.Warn($"{(r.Outcome == Outcome.CopiedOnly ? "Copied but not removed" : "Couldn't be done")}: {r.From}. {r.Reason}"); break;
+                default: j.FailedCount++; j.Problems.Enqueue(r); j.Mark(); Log.Warn($"{(r.Outcome == Outcome.CopiedOnly ? "Copied but not removed" : "Couldn't be done")}: {r.From}. {r.Reason}"); break;
             }
             try { items?.WriteLine(JsonSerializer.Serialize(r, AppPaths.Line)); } catch { }
         }

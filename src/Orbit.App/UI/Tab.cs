@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO;
 using System.Windows.Threading;
 using Orbit.Core;
@@ -56,7 +55,9 @@ public sealed class Tab
 
     private void Open(string path, string? pick, double offset)
     {
-        bool same = PathX.Same(path, Path) && Items.Count > 0;
+        bool here = PathX.Same(path, Path), same = here && Items.Count > 0;
+        // another folder opens with its own saved view, or the default; changes made on the way aren't carried along
+        if (!here) Spec.LookLike(Settings.I.SpecFor(path));
         Spec.Path = path; _pick = pick; _goto = offset; Marks = null; Filter = "";
         if (!same) { _all = new(); Items = new(); Selected = new(); Focus = Anchor = 0; Offset = 0; }
         Load();
@@ -91,7 +92,7 @@ public sealed class Tab
                             {
                                 if (ct.IsCancellationRequested) return;
                                 if (e.Name.StartsWith("~orbit-") && e.Name.EndsWith(".part")) continue;
-                                if (e.IsDir && flat) { if (!e.IsLink && (Settings.I.ShowHidden || !e.Hidden)) todo.Push(e.Path); continue; }
+                                if (e.IsDir && flat) { if (!e.IsLink && (Spec.Hidden || !e.Hidden)) todo.Push(e.Path); continue; }
                                 got.Add(e);
                                 if (!quiet && Environment.TickCount64 - last > (first ? 180 : 700)) { first = false; Show(false); last = Environment.TickCount64; }
                             }
@@ -112,7 +113,6 @@ public sealed class Tab
         if (Selected.Count > 0 && done) { var here = Items.Select(e => e.Path).ToHashSet(); Selected.RemoveWhere(p => !here.Contains(p)); }
         if (_pick is { } p && Items.FindIndex(e => PathX.Same(e.Path, p)) is >= 0 and var i) { Selected = new() { Items[i].Path }; Focus = Anchor = i; Wanted = i; _pick = null; }
         if (_goto >= 0 && done) { Offset = _goto; _goto = -1; }
-        if (done) Sizes();
         Changed?.Invoke();
     }
     /// <summary>An item to scroll to, once.</summary>
@@ -126,7 +126,7 @@ public sealed class Tab
         try
         {
             var w = new FileSystemWatcher(Path) { IncludeSubdirectories = Spec.Flat, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite, InternalBufferSize = 32768 };
-            void Hit(object s, FileSystemEventArgs e) { if (e.Name?.Contains("~orbit-") != true) _ui.BeginInvoke(Soon); }
+            void Hit(object s, FileSystemEventArgs e) { if (e.Name?.Contains("~orbit-") == true) return; Platform.Folders.Forget(e.FullPath); _ui.BeginInvoke(Soon); }
             w.Created += Hit; w.Deleted += Hit; w.Renamed += (s, e) => _ui.BeginInvoke(Soon); w.Changed += Hit; w.Error += (_, _) => _ui.BeginInvoke(Soon); w.EnableRaisingEvents = true; _watch = w;
         }
         catch { }
@@ -153,9 +153,9 @@ public sealed class Tab
     // ---- order, groups, filter ----
     private List<Entry> Sorted(IEnumerable<Entry> l)
     {
-        if (Path != PathX.ThisPc && !Settings.I.ShowHidden) l = l.Where(e => !e.Hidden);
-        var list = l.ToList(); if (Path == PathX.ThisPc && Spec.Sort == "name") return (Spec.Desc ? list.OrderByDescending(e => e.Path) : list.OrderBy(e => PathX.IsRemote(e.Path)).ThenBy(e => e.Path)).ToList(); int dir = Spec.Desc ? -1 : 1; bool ff = Settings.I.FoldersFirst; var names = NaturalComparer.I; string g = Spec.Group;
-        int By(Entry a, Entry b) => Spec.Sort switch { "date" => a.Modified.CompareTo(b.Modified), "size" => SizeOf(a).CompareTo(SizeOf(b)), "type" => string.Compare(Kinds.Type(a), Kinds.Type(b), StringComparison.CurrentCultureIgnoreCase), "folder" => names.Compare(FolderOf(a), FolderOf(b)), _ => 0 };
+        if (Path != PathX.ThisPc && !Spec.Hidden) l = l.Where(e => !e.Hidden);
+        var list = l.ToList(); if (Path == PathX.ThisPc && Spec.Sort == "name") return (Spec.Desc ? list.OrderByDescending(e => e.Path) : list.OrderBy(e => PathX.IsRemote(e.Path)).ThenBy(e => e.Path)).ToList(); int dir = Spec.Desc ? -1 : 1; bool ff = Spec.FoldersFirst; var names = NaturalComparer.I; string g = Spec.Group;
+        int By(Entry a, Entry b) => Spec.Sort switch { "date" => a.Modified.CompareTo(b.Modified), "size" => SizeOf(a).CompareTo(SizeOf(b)), "items" => ItemsOf(a).CompareTo(ItemsOf(b)), "type" => string.Compare(Kinds.Type(a), Kinds.Type(b), StringComparison.CurrentCultureIgnoreCase), "folder" => names.Compare(FolderOf(a), FolderOf(b)), _ => 0 };
         try
         {
             list.Sort((a, b) =>
@@ -187,30 +187,13 @@ public sealed class Tab
     public void SetFilter(string f) { Filter = f.Trim(); Resort(); }
     private bool Matches(Entry e) => Filter.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(w => w.Contains('*') || w.Contains('?') ? System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(w, e.Name) : e.Name.Contains(w, StringComparison.CurrentCultureIgnoreCase));
 
-    public string Shown(Entry e) => Settings.I.ShowExtensions || e.IsDir || Path == PathX.ThisPc || e.Ext.Length == 0 ? e.Name : System.IO.Path.GetFileNameWithoutExtension(e.Name);
+    public string Shown(Entry e) => Spec.Extensions || e.IsDir || Path == PathX.ThisPc || e.Ext.Length == 0 ? e.Name : System.IO.Path.GetFileNameWithoutExtension(e.Name);
     public string FolderOf(Entry e) => PathX.Relative(PathX.Parent(e.Path) ?? "", Path).Replace('/', '\\');
     public bool IsCut(string p) => Clips.CutNow.Contains(p);
     public List<Entry> SelectedEntries() => Items.Where(e => Selected.Contains(e.Path)).ToList();
 
-    // ---- folder sizes ----
-    private static readonly ConcurrentDictionary<string, (long size, DateTime at)> Known = new(StringComparer.OrdinalIgnoreCase);
-    public long SizeOf(Entry e) => !e.IsDir ? e.Size : Settings.I.FolderSizes && Known.TryGetValue(e.Path, out var k) ? k.size : -1;
-    private void Sizes()
-    {
-        if (!Settings.I.FolderSizes || !PathX.IsLocal(Path) || _cts is null) return;
-        var ct = _cts.Token; var dirs = Items.Where(e => e.IsDir && !e.IsLink && !(Known.TryGetValue(e.Path, out var k) && k.at > DateTime.Now.AddMinutes(-3))).Select(e => e.Path).ToList();
-        if (dirs.Count == 0) return;
-        Task.Run(() =>
-        {
-            long last = Environment.TickCount64; var opt = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            foreach (var d in dirs)
-            {
-                long sum = 0;
-                try { foreach (var f in new DirectoryInfo(d).EnumerateFiles("*", opt)) { if (ct.IsCancellationRequested) return; try { sum += f.Length; } catch { } } } catch { continue; }
-                Known[d] = (sum, DateTime.Now);
-                if (Environment.TickCount64 - last > 500) { last = Environment.TickCount64; _ui.BeginInvoke(() => { if (!ct.IsCancellationRequested) Changed?.Invoke(); }); }
-            }
-            _ui.BeginInvoke(() => { if (!ct.IsCancellationRequested) { if (Spec.Sort == "size") Resort(); else Changed?.Invoke(); } });
-        }, ct);
-    }
+    // ---- folders: their size with everything in them, and how many items they hold ----
+    private bool Counted(Entry e) => Path != PathX.ThisPc && e.IsDir;
+    public long SizeOf(Entry e) => !e.IsDir ? e.Size : Spec.Sizes && Counted(e) && Platform.Folders.Of(e.Path) is { } f ? f.Size : -1;
+    public int ItemsOf(Entry e) => Counted(e) && Platform.Folders.Of(e.Path) is { } f ? f.Items < 0 ? -1 : f.Items + (Spec.Hidden ? f.Hidden : 0) : -1;
 }

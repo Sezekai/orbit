@@ -13,15 +13,15 @@ namespace Orbit.App.UI;
 public sealed partial class MainWindow
 {
     // ---- the slim bar, and the log under it ----
-    private readonly Border _fill = new() { HorizontalAlignment = HorizontalAlignment.Left }, _logBox = new() { Visibility = Visibility.Collapsed, BorderThickness = new(0, 1, 0, 0) };
+    private readonly ProgressStrip _strip = new() { Height = 5 }; private readonly Border _logBox = new() { Visibility = Visibility.Collapsed, BorderThickness = new(0, 1, 0, 0) };
     private readonly TextBlock _job = Ui.Text("Ready", small: true), _file = Ui.Text("", "faint", small: true), _nums = Ui.Text("", "sec", small: true), _badge = Ui.Text("", "bad", small: true, bold: true);
     private Button _pause = null!, _stop = null!, _queueBtn = null!; private readonly ListBox _log = new() { BorderThickness = new(0), Background = Brushes.Transparent }; private readonly TextBlock _logArrow = Ui.Glyph("\uE70E", 9);
-    private Grid _track = null!; private string _logFilter = "all"; private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(200) }; private int _problems; private string _last = "";
+    private Job? _ended; private DateTime _endedAt; private string _logFilter = "all"; private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(200) }; private int _problems; private string _last = "";
     public bool LogOpen => _logBox.Visibility == Visibility.Visible;
 
     private void BuildBar()
     {
-        _track = new Grid { Height = 3 }; _track.Res(Panel.BackgroundProperty, "c.line2"); _fill.Res(BackgroundProperty, "c.progress"); _track.Children.Add(_fill); _root.Children.Add(_track.At(3));
+        _root.Children.Add(_strip.At(3));
         var d = new DockPanel { Height = 27, Margin = new(12, 0, 6, 0) };
         var logBtn = new Button { Style = Ui.S("Flat"), Height = 23, Padding = new(8, 0, 8, 0), ToolTip = "Show or hide the log (Ctrl+L)", Content = Ui.Row(Ui.Text("Log", small: true), _badge.M(6), _logArrow.M(7)), Focusable = false }; logBtn.Click += (_, _) => ToggleLog(); d.Children.Add(logBtn.Dock(Dock.Right));
         _stop = Ui.Icon("\uE711", StopJob, "Stop"); _pause = Ui.Icon("\uE769", PauseJob, "Pause"); foreach (var b in new[] { _stop, _pause }) { b.Height = 23; b.Width = 28; b.FontSize = 12; b.Focusable = false; d.Children.Add(b.Dock(Dock.Right)); }
@@ -60,9 +60,9 @@ public sealed partial class MainWindow
         if (LogOpen && ++_logTicks % 3 == 0 && _logDirty == 1) FillLog();
         _badge.Text = _problems > 0 && !LogOpen ? _problems.ToString("N0") : "";
         var j = Engine.I.Current; _pause.Visibility = _stop.Visibility = j is null ? Visibility.Collapsed : Visibility.Visible; int q = Engine.I.Queue.Count; _queueBtn.Visibility = q > 0 ? Visibility.Visible : Visibility.Collapsed; _queueBtn.Content = $"{q} more queued";
-        if (j is null) { _fill.Width = 0; _job.Text = _last.Length > 0 ? "Finished" : "Ready"; _file.Text = _last; _nums.Text = ""; TaskbarItemInfo = null; return; }
+        if (j is null) { if (_ended is { } e && (e.FailedCount > 0 || DateTime.Now - _endedAt < TimeSpan.FromSeconds(8))) _strip.Set(e.State == JobState.Finished ? 1 : e.Fraction, e.Marks.ToArray()); else _strip.Set(0, Array.Empty<double>()); _job.Text = _last.Length > 0 ? "Finished" : "Ready"; _file.Text = _last; _nums.Text = ""; TaskbarItemInfo = null; return; }
         double f = j.Fraction; var (bps, left) = j.Rate(); bool paused = j.PauseAsked; _pause.Content = paused ? "\uE768" : "\uE769"; _pause.ToolTip = paused ? "Carry on" : "Pause";
-        _fill.Width = _track.ActualWidth * f; _fill.Res(BackgroundProperty, j.State is JobState.Waiting or JobState.Asking || j.Quiet.TotalSeconds > 20 ? "c.warn" : "c.progress"); _job.Text = $"{j.Title}  {j.FilesDone:N0} of {j.FilesTotal:N0}"; _job.Res(TextBlock.ForegroundProperty, "c.text");
+        _strip.Set(f, j.Marks.ToArray()); _job.Text = $"{j.Title}  {j.FilesDone:N0} of {j.FilesTotal:N0}"; _job.Res(TextBlock.ForegroundProperty, "c.text");
         _file.Text = j.State switch { JobState.Preparing => "Reading what's there…", JobState.Asking => "Waiting for your answer", JobState.Paused => "Paused", JobState.Waiting => j.Note, _ => j.Note.Length > 0 ? j.Note : j.Current };
         string time = Human.Time(j.Elapsed) + " elapsed", rest = j.State is JobState.Paused ? "paused" : left is { } l ? Human.Time(l) + " left" : "working out time left…"; if (j.Quiet.TotalSeconds > 20) rest = $"nothing for {(int)j.Quiet.TotalSeconds} s: the log says what's happening";
         _nums.Text = $"{f * 100:0}%    {(j.BytesTotal > 0 ? $"{Human.Size(j.BytesDone)} of {Human.Size(j.BytesTotal)}    " : "")}{(bps > 0 && !paused ? Human.Size((long)bps) + "/s    " : "")}{time}    {rest}"; if (ActualWidth < 1000) _nums.Text = $"{f * 100:0}%   {time}   {rest}";
@@ -75,7 +75,7 @@ public sealed partial class MainWindow
 
     private void JobFinished(Job j)
     {
-        _last = j.Summary; Tick(); if (j.FailedCount > 0) _problems += j.FailedCount;
+        _last = j.Summary; _ended = j; _endedAt = DateTime.Now; Tick(); Sidebar(); if (j.FailedCount > 0) _problems += j.FailedCount;
         if (j.FailedCount > 0) Toast(j.Summary, "warn", "Show problems", () => ShowHistory(j.Id)); else if (j.Elapsed.TotalSeconds > 4 || j.State == JobState.Stopped) Toast(j.Summary);
         if (j.Elapsed.TotalSeconds > 20 && !IsActive) App.Notify(j.FailedCount > 0 ? "Finished, with some problems" : "Finished", j.Summary);
     }
@@ -172,11 +172,30 @@ public sealed partial class MainWindow
     private sealed record Shown(string Old, string New, string? Problem);
 
     // ---- quick preview ----
+    /// <summary>A window as big as the picture needs, and never more than about three quarters of Orbit's, over the files as they are.</summary>
     public void QuickLook(PaneView p)
     {
-        if (p.Tab.Path == PathX.ThisPc) return; var box = new PreviewBox { Margin = new(50, 40, 50, 0) }; var name = Ui.Text("", "text"); name.Foreground = Brushes.White; name.HorizontalAlignment = HorizontalAlignment.Center; var g = new Grid { Background = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), Focusable = true, FocusVisualStyle = null }; g.HorizontalAlignment = HorizontalAlignment.Stretch; g.Children.Add(box); g.RowDefinitions.Add(new()); g.RowDefinitions.Add(new() { Height = new(44) }); g.Children.Add(name.At(1)); Action close = () => { };
-        void Now() { var e = p.Tab.Items.ElementAtOrDefault(p.Tab.Focus); name.Text = e is null ? "" : $"{e.Name}     {Human.Size(Math.Max(0, e.Size))}     {p.Tab.Focus + 1:N0} of {p.Tab.Items.Count:N0}"; box.Show(e, 2600, true); } void Step(int by) { int i = p.Tab.Focus + by; if (i < 0 || i >= p.Tab.Items.Count) return; p.View.Pick(i); p.View.BringIntoView(i); Now(); }
-        g.PreviewKeyDown += (_, e) => { if (e.Key is Key.Space) { close(); e.Handled = true; } else if (e.Key is Key.Right or Key.Down) { Step(1); e.Handled = true; } else if (e.Key is Key.Left or Key.Up) { Step(-1); e.Handled = true; } else if (e.Key == Key.Enter && p.Tab.Items.ElementAtOrDefault(p.Tab.Focus) is { } x) { close(); Open(p, x); e.Handled = true; } }; g.MouseWheel += (_, e) => Step(-Math.Sign(e.Delta)); g.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource == g) close(); }; close = Over.Show(g, () => { box.Stop(); p.View.Focus(); }, card: false); g.VerticalAlignment = VerticalAlignment.Stretch; g.HorizontalAlignment = HorizontalAlignment.Stretch; Dispatcher.BeginInvoke(() => g.Focus(), DispatcherPriority.ContextIdle); Now();
+        if (p.Tab.Path == PathX.ThisPc) return; const double bar = 36; Entry? now = null; var box = new PreviewBox { Fill = true }; var name = Ui.Text(""); var info = Ui.Text("", "sec", small: true); Action close = () => { };
+        var head = new DockPanel { Height = bar, Margin = new(14, 0, 4, 0) }; var x = Ui.Icon("\uE8BB", () => close(), "Close (Space or Esc)"); x.FontSize = 10; x.Focusable = false; var o = Ui.Icon("\uE8A7", () => Enter(), "Open (Enter)"); o.FontSize = 13; o.Focusable = false; head.Children.Add(x.Dock(Dock.Right)); head.Children.Add(o.Dock(Dock.Right)); head.Children.Add(info.M(14, 0, 8).Dock(Dock.Right)); head.Children.Add(name);
+        var d = new DockPanel(); d.Children.Add(head.Dock(Dock.Top)); d.Children.Add(box); var card = Ui.Card(d, 0); card.Focusable = true; card.FocusVisualStyle = null; card.ClipToBounds = false; card.Visibility = Visibility.Hidden; Fit(420, 220);
+        void Fit(double w, double h) { double mw = ActualWidth * 0.76, mh = ActualHeight * 0.78 - bar, k = Math.Min(1, Math.Min(mw / w, mh / h)); card.Width = Math.Max(Math.Min(380, mw), Math.Round(w * k)) + 2; card.Height = Math.Max(Math.Min(120, mh), Math.Round(h * k)) + bar + 2; card.Visibility = Visibility.Visible; }
+        box.Sized += Fit; box.Resolution += (w, h) => { if (now is { } e) name.Text = $"{w} × {h}   {e.Name}"; };
+        void Now() { now = p.Tab.Items.ElementAtOrDefault(p.Tab.Focus); long z = now is null ? -1 : p.Tab.SizeOf(now); name.Text = now?.Name ?? ""; info.Text = now is null ? "" : $"{(z >= 0 ? Human.Size(z) + "   ·   " : "")}{p.Tab.Focus + 1:N0} of {p.Tab.Items.Count:N0}"; box.Show(now, 2600, true); }
+        void Step(int by) { int i = p.Tab.Focus + by; if (i < 0 || i >= p.Tab.Items.Count) return; p.View.Pick(i); p.View.BringIntoView(i); Now(); } void Enter() { if (now is { } e) { close(); Open(p, e); } }
+        card.PreviewKeyDown += (_, e) => { switch (e.Key) { case Key.Space: close(); break; case Key.Right or Key.Down: Step(1); break; case Key.Left or Key.Up: Step(-1); break; case Key.Enter: Enter(); break; default: return; } e.Handled = true; }; card.MouseWheel += (_, e) => Step(-Math.Sign(e.Delta));
+        close = Over.Show(card, () => { box.Stop(); p.View.Focus(); }, card: false, dark: false); Dispatcher.BeginInvoke(() => card.Focus(), DispatcherPriority.ContextIdle); Now();
+    }
+}
+
+/// <summary>The bar at the bottom: green for what's done, with a red mark wherever a file couldn't be.</summary>
+internal sealed class ProgressStrip : FrameworkElement
+{
+    private double _f; private double[] _marks = Array.Empty<double>();
+    public void Set(double f, double[] marks) { if (Math.Abs(f - _f) < 0.0004 && marks.Length == _marks.Length && (f > 0) == (_f > 0)) return; _f = f; _marks = marks; InvalidateVisual(); }
+    protected override void OnRender(DrawingContext d)
+    {
+        double w = ActualWidth, h = ActualHeight; Brush B(string k) => (Brush)Application.Current.Resources["c." + k]; d.DrawRectangle(B("line2"), null, new Rect(0, 0, w, h)); if (_f <= 0) return;
+        d.DrawRectangle(B("progress"), null, new Rect(0, 0, w * Math.Min(1, _f), h)); double last = -9; foreach (double m in _marks) { double x = Math.Clamp(Math.Round(w * m) - 4, 0, w - 4); if (x - last < 2) continue; last = x; d.DrawRectangle(B("danger"), null, new Rect(x, 0, 4, h)); }
     }
 }
 internal static class WrapX { public static TextBlock Wrap(this TextBlock t) { t.TextWrapping = TextWrapping.Wrap; t.TextTrimming = TextTrimming.None; return t; } }

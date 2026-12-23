@@ -36,7 +36,8 @@ A phone plugged in by cable (with "File transfer" chosen on it) also shows up in
 ## Using it
 
 - **Panes:** one to start with; **+ Pane** (Ctrl+N) adds more. Up to three sit side by side, four or more make a grid. Each has tabs.
-- **Sidebar:** pinned folders (drag one in), this PC, drives, phones, and the **shelf**, which collects files from several folders.
+- **Sidebar:** pinned folders (drag one in), this PC, drives, phones, and the **shelf**, which collects files from several folders. The arrows open folders up like a tree.
+- **Views:** View → Save this view keeps everything about how a folder looks, as the default for all folders or only for that one. Other changes last until you leave the folder.
 - **Home screen:** arrange the panes, then Panes → Set as the home screen. Orbit always opens to it. After a crash it offers the panes you had.
 - **Log:** at the bottom, closed until you open it; drag its edge to resize.
 - **Also:** bulk rename, compare two panes, flat view, folder sizes, preview panel, quick preview (Space), instant filter, saved
@@ -53,6 +54,7 @@ A phone plugged in by cable (with "File transfer" chosen on it) also shows up in
 | F2, Del, Ctrl+Shift+N | rename, delete, new folder |
 | Space | quick preview |
 | Ctrl+1 to 6, Ctrl+wheel | views and sizes |
+| Shift+wheel | sideways, when columns are too wide |
 | Ctrl+F, Ctrl+Shift+F | filter this folder, search subfolders |
 
 All of them are in Settings → Shortcuts.
