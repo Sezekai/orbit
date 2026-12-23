@@ -353,6 +353,7 @@ public sealed class Engine
             for (int attempt = 1; ; attempt++)
             {
                 Wait();
+                if (halves.Count > 0) ClearHalves();
                 try
                 {
                     string? note = Do(it, out bool onlyCopied);
@@ -376,6 +377,7 @@ public sealed class Engine
                         WaitForDevice(it.Src, it.Dst);
                     }
                     else if (why.Why is Why.Other or Why.Changed && attempt < 3) { Ct.WaitHandle.WaitOne(400 * attempt); continue; }
+                    if (halves.Count > 0) ClearHalves();
                     Interlocked.Add(ref j._bytes, it.Size);
                     Bad(it.Src, it.Dst, why, it.Size, why.Why == Why.Name ? NameRules.Fix(PathX.Name(it.Dst), PathX.Parent(it.Dst)!) : null, it.IsDir);
                     return;
@@ -430,7 +432,7 @@ public sealed class Engine
             {
                 if (it.Do == Choice.Overwrite) PutAside(it.Dst);
                 else if (!PathX.Same(it.Src, it.Dst) && to.Stat(it.Dst) is not null) it.Dst = PathX.Join(folder, LateName(it.Dst, it.IsDir));
-                from.MoveWithin(it.Src, it.Dst);
+                Surely(it.Src, () => from.MoveWithin(it.Src, it.Dst), () => from.Stat(it.Src) is null && to.Stat(it.Dst) is not null);
                 return null;
             }
 
@@ -476,23 +478,45 @@ public sealed class Engine
                     if (!a.AsSpan().SequenceEqual(b)) throw new FileProblem(Why.Damaged, "The copy doesn't match the original. The drive, cable or memory may be faulty.");
                 }
                 if (it.Do == Choice.Overwrite && to.Stat(it.Dst) is not null) PutAside(it.Dst);
-                if (tmp != it.Dst) to.Rename(tmp, PathX.Name(it.Dst));
-                to.SetModified(it.Dst, first.Modified);
+                if (tmp != it.Dst) Surely(it.Dst, () => to.Rename(tmp, PathX.Name(it.Dst)), () => to.Stat(tmp) is null && to.Stat(it.Dst)?.Size == got.Size);
+                written = false; // it's in place now, so nothing below may take it away
+                Surely(it.Dst, () => to.SetModified(it.Dst, first.Modified), () => false);
             }
             catch
             {
                 j.Note = "";
-                if (written) try { if (to.Stat(tmp) is not null) to.DeleteFile(tmp); } catch { }
+                if (written) try { if (to.Stat(tmp) is not null) to.DeleteFile(tmp); } catch { halves.Add(tmp); }
                 throw;
             }
             if (!move) return null;
-            try { from.DeleteFile(it.Src); return null; }
+            try
+            {
+                // the original only goes if it's still the file that was copied
+                Surely(it.Src, () => { if (from.Stat(it.Src) is { } o && (o.Size != first.Size || o.Modified != first.Modified)) throw new FileProblem(Why.Changed, "It was changed by something else after it was copied."); from.DeleteFile(it.Src); }, () => from.Stat(it.Src) is null);
+                return null;
+            }
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 onlyCopied = true;
                 return "It was copied and checked, but the original couldn't be removed. " + Reasons.Explain(e, it.Src).Text;
             }
         }
+
+        /// <summary>
+        /// A last small step (a rename, removing the original) that must not be lost when a phone or drive disconnects at that very
+        /// moment: it waits, looks whether the step happened after all, and does it again if it didn't.
+        /// </summary>
+        private void Surely(string path, Action step, Func<bool> happened)
+        {
+            for (int n = 1; ; n++)
+            {
+                try { if (n > 1 && happened()) return; step(); return; }
+                catch (Exception e) when (e is not OperationCanceledException && n < 4 && (!Up(path) || Reasons.Explain(e, path).Why == Why.DeviceGone)) { WaitForDevice(path); }
+            }
+        }
+        /// <summary>Half-copied files that couldn't be cleared up because their device had gone.</summary>
+        private readonly HashSet<string> halves = new();
+        private void ClearHalves() { foreach (var h in halves.ToList()) try { if (!Up(h)) continue; var fs = Fs.For(h); if (fs.Stat(h) is not null) fs.DeleteFile(h); halves.Remove(h); } catch { } }
 
         private string LateName(string path, bool dir) { var fs = Fs.For(path); string f = PathX.Parent(path)!; string n = NameRules.Free(PathX.Name(path), dir, x => Names(f).Contains(x) || fs.Stat(PathX.Join(f, x)) is not null); Names(f).Add(n); return n; }
 

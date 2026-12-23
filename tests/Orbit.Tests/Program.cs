@@ -78,6 +78,23 @@ Test("unplugged halfway: waits, then carries on", () =>
     var t = Task.Run(() => { Thread.Sleep(400); phone.Connected = false; Thread.Sleep(1200); phone.Connected = true; });
     var j = Run(Move(B(""), "usb://k/d")); Eq(j.DoneCount, 30, "done"); Eq(j.FailedCount, 0, "failed"); t.Wait();
 });
+foreach (bool after in new[] { false, true })
+{
+    string moment = after ? "just after" : "just before";
+    Test($"unplugged {moment} the original is removed: still removes it", () =>
+    {
+        Make(P("a.jpg"), "one"); Make(P("b.jpg"), "two"); phone.DropAt = "delete"; phone.DropAfter = after;
+        var j = Run(Move(B(""), "usb://k/a.jpg", "usb://k/b.jpg")); Eq(j.DoneCount, 2, "done"); Eq(j.FailedCount, 0, "failed"); Is(phone.DropAt is null, "it was unplugged");
+        Is(!File.Exists(P("a.jpg")) && !File.Exists(P("b.jpg")), "originals gone"); Eq(string.Join(",", Directory.GetFiles(B("")).Select(Path.GetFileName).Order()), "a.jpg,b.jpg", "copies");
+    });
+    foreach (var step in new[] { "write", "rename" })
+        Test($"unplugged {moment} the {step} on the phone: one whole copy, nothing half", () =>
+        {
+            Make(A("a.jpg"), "one"); phone.DropAt = step; phone.DropAfter = after;
+            var j = Run(Move("usb://k/new", A("a.jpg"))); Eq(j.DoneCount, 1, "done"); Eq(j.FailedCount, 0, "failed"); Is(!File.Exists(A("a.jpg")), "original gone");
+            Eq(string.Join(",", Directory.GetFiles(P("new")).Select(Path.GetFileName)), "a.jpg", "on the phone"); Eq(File.ReadAllText(P("new/a.jpg")), "one", "text");
+        });
+}
 Test("already there: overwrite, skip and keep both, chosen one by one", () =>
 {
     foreach (var n in new[] { "1", "2", "3" }) { Make(A(n + ".txt"), "new" + n); Make(B(n + ".txt"), "old" + n); }
