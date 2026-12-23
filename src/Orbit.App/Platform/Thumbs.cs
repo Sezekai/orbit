@@ -139,13 +139,26 @@ public static class Thumbs
         }
     }
 
-    /// <summary>A folder exactly as File Explorer draws it (with paper in it, or empty, or its own icon), without the empty space around it.</summary>
+    /// <summary>
+    /// A folder as File Explorer draws it: its own icon if it has one, paper in it, or empty. Some versions of Windows give the
+    /// same plain folder either way; then one with something in it gives null here, and Orbit draws the paper itself.
+    /// </summary>
     public static BitmapSource? FolderPicture(string path, int size)
     {
-        var b = FromWindows(path, Math.Max(size, 48), true); if (b is null || b.Format != PixelFormats.Pbgra32) return b;
+        if (Trimmed(path, size) is not { } own) return null; byte[] plain;
+        lock (Plain) if (!Plain.TryGetValue(size, out plain!)) { string none = Path.Combine(Path.GetTempPath(), "Orbit", "empty"); Directory.CreateDirectory(none); Plain[size] = plain = Trimmed(none, size)?.px ?? Array.Empty<byte>(); }
+        if (own.px.AsSpan().SequenceEqual(plain) && !IsEmpty(path)) return null;
+        var c = BitmapSource.Create(own.w, own.h, 96, 96, PixelFormats.Pbgra32, null, own.px, own.w * 4); c.Freeze(); return c;
+    }
+    private static readonly Dictionary<int, byte[]> Plain = new();
+    private static bool IsEmpty(string path) { try { return !new System.IO.Enumeration.FileSystemEnumerable<bool>(path, (ref System.IO.Enumeration.FileSystemEntry e) => true, new EnumerationOptions { AttributesToSkip = FileAttributes.Hidden | FileAttributes.System }).Any(); } catch { return false; } }
+    /// <summary>The icon without the empty space around it, so it can fill its box.</summary>
+    private static (byte[] px, int w, int h)? Trimmed(string path, int size)
+    {
+        var b = FromWindows(path, Math.Max(size, 48), true); if (b is null) return null; if (b.Format != PixelFormats.Pbgra32) b = new FormatConvertedBitmap(b, PixelFormats.Pbgra32, null, 0);
         int w = b.PixelWidth, h = b.PixelHeight; var px = new byte[w * h * 4]; b.CopyPixels(px, w * 4, 0); int l = w, t = h, r = -1, d = -1;
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 40) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > d) d = y; }
-        if (r <= l || d <= t) return b; var c = BitmapSource.Create(r - l + 1, d - t + 1, 96, 96, PixelFormats.Pbgra32, null, Cut(px, w, l, t, r - l + 1, d - t + 1), (r - l + 1) * 4); c.Freeze(); return c;
+        return r <= l || d <= t ? (px, w, h) : (Cut(px, w, l, t, r - l + 1, d - t + 1), r - l + 1, d - t + 1);
     }
     private static byte[] Cut(byte[] px, int w, int l, int t, int cw, int ch) { var o = new byte[cw * ch * 4]; for (int y = 0; y < ch; y++) Buffer.BlockCopy(px, ((y + t) * w + l) * 4, o, y * cw * 4, cw * 4); return o; }
 
@@ -162,8 +175,9 @@ public static class Thumbs
             var bits = new byte[b.W * b.H * 4];
             var dc = GetDC(IntPtr.Zero);
             try { GetDIBits(dc, bmp, 0, (uint)b.H, bits, ref i, 0); } finally { ReleaseDC(IntPtr.Zero, dc); }
-            bool alpha = false; for (int k = 3; k < bits.Length; k += 4) if (bits[k] != 0) { alpha = true; break; }
-            var img = BitmapSource.Create(b.W, b.H, 96, 96, alpha ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, bits, b.W * 4);
+            // some icons come with their colours not yet multiplied by how see-through they are; read the wrong way, their edges are jagged
+            bool alpha = false, straight = false; for (int k = 3; k < bits.Length; k += 4) { byte al = bits[k]; if (al != 0) alpha = true; if (bits[k - 1] > al || bits[k - 2] > al || bits[k - 3] > al) straight = true; if (alpha && straight) break; }
+            var img = BitmapSource.Create(b.W, b.H, 96, 96, alpha ? straight ? PixelFormats.Bgra32 : PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, bits, b.W * 4);
             img.Freeze(); return img;
         }
         finally { if (bmp != IntPtr.Zero) DeleteObject(bmp); Marshal.ReleaseComObject(f); }

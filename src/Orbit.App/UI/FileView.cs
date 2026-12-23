@@ -174,7 +174,7 @@ public sealed class FileView : FrameworkElement
         _dpi = ForceDpi ?? VisualTreeHelper.GetDpi(this).PixelsPerDip; string k = $"{Themes.Current.Font}|{S}|{_dpi}"; if (k == _faceKey) return;
         _faceKey = k; _face = new Typeface(Themes.FontOf(Themes.Current.Font), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal); Array.Clear(_adv); _texts.Clear(); _names.Clear(); _glyphs.Clear(); _measured = null;
     }
-    private FormattedText Raw(string s, Brush b, double size = 0, bool bold = false) => new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold ? new Typeface(_face.FontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal) : _face, size > 0 ? size : S, b, null, TextFormattingMode.Display, _dpi);
+    private FormattedText Raw(string s, Brush b, double size = 0, bool bold = false) => new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold ? new Typeface(_face.FontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal) : _face, size > 0 ? size : S, b, null, TextFormattingMode.Ideal, _dpi);
     private float Adv(string s, int i)
     {
         char c = s[i]; if (char.IsLowSurrogate(c) && i > 0) return 0; if (char.IsHighSurrogate(c) && i + 1 < s.Length) return (float)Raw(s.Substring(i, 2), Brushes.White).WidthIncludingTrailingWhitespace;
@@ -580,7 +580,7 @@ internal static class FolderArt
     private static readonly Dictionary<Color, (Brush back, Brush front)> Paint = new(); private static readonly Brush Sheet = new SolidColorBrush(Color.FromRgb(0xF4, 0xF6, 0xF8));
     public static void Draw(DrawingContext d, Rect r, bool full, Color c)
     {
-        if (!Paint.TryGetValue(c, out var p)) { var f = new LinearGradientBrush(Themes.Mix(c, Colors.White, 0.38), c, 90); f.Freeze(); var b = new SolidColorBrush(Themes.Mix(c, Color.FromRgb(120, 60, 0), 0.2)); b.Freeze(); if (Paint.Count > 40) Paint.Clear(); Paint[c] = p = (b, f); }
+        if (!Paint.TryGetValue(c, out var p)) { var f = new LinearGradientBrush(Themes.Mix(c, Colors.White, 0.5), c, 50); f.Freeze(); var b = new SolidColorBrush(Themes.Mix(c, Color.FromRgb(255, 150, 0), 0.45)); b.Freeze(); if (Paint.Count > 40) Paint.Clear(); Paint[c] = p = (b, f); }
         d.PushTransform(new MatrixTransform(r.Width / 100, 0, 0, r.Height / 80, r.X, r.Y)); d.DrawGeometry(p.back, null, Back); if (full) { d.DrawGeometry(Sheet, null, Paper); d.DrawGeometry(p.front, null, Front); } else d.DrawGeometry(p.front, null, EmptyFront); d.Pop();
     }
 }

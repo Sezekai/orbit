@@ -25,7 +25,7 @@ public sealed class PreviewBox : Grid
     public async void Show(Entry? e, int max, bool play)
     {
         Stop(); int n = _n; _img.Source = null; if (e is null) { Only(null); return; }
-        string kind = Kinds.Kind(e); _glyph.Text = Kinds.GlyphOf(e); _glyph.Res(TextBlock.ForegroundProperty, "c." + kind); _note.Text = ""; bool video = kind == "video", pic = kind == "picture"; if (!pic && !video) { Only(_none); bool text = !e.IsDir && Texts.Contains(e.Ext) && e.Size > 0; Sized?.Invoke(text ? 820 : 420, text ? 620 : 220); }
+        string kind = Kinds.Kind(e); _glyph.Text = Kinds.GlyphOf(e); _glyph.Res(TextBlock.ForegroundProperty, "c." + kind); _note.Text = ""; bool video = kind == "video", pic = kind == "picture"; if (!pic && !video) { Only(_none); bool text = !e.IsDir && Texts.Contains(e.Ext) && e.Size > 0; Sized?.Invoke(text ? 700 : 420, text ? 460 : 220); }
         // the thumbnail stands in until the real picture is read
         if (pic || video) { var small = Thumbs.Peek(e, 512, out _); if (small is not null) { _img.Source = small; Only(_img); } else Only(_none); }
         try
