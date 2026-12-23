@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The downloaded update (app_updater.dart puts it in the cache's update folder). -->
+<paths>
+    <cache-path name="cache" path="." />
+    <external-path name="storage" path="." />
+</paths>

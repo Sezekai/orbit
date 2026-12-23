@@ -432,3 +432,7 @@ Every app's repo has:
 5. Put in the file rules (section 2) and the progress display (section 5) before any feature uses them.
 6. Write the GitHub Actions workflow: tests → build → packaged self-test → package with `app-info.json` and `apply-update.ps1` → update test → numbered release (updates/UPDATES.md).
 7. Before handing over, check it in the real app at 1100, 1440 and 1920 wide, and give the owner the release download link.
+
+## Orbit's own exceptions
+
+Explorer-style keys instead of single letters; Overwrite offered when a file is already there; moved originals are removed once their copy has been checked. The reasons are in PRODUCT.md.

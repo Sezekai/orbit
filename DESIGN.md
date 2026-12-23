@@ -390,3 +390,7 @@ Reading a theme:
 - More than one primary button in a toolbar.
 
 An app may add anything from this list for itself, only when the owner asks, and records it in its own copy of this file.
+
+## Orbit's own exceptions
+
+Asked for by the owner; the reasons are in PRODUCT.md. A menu bar, a toolbar and a sidebar of places instead of the rail; slightly darker greys; tabs and panes; the log closed by default; every colour can be changed.
