@@ -78,9 +78,26 @@ public sealed partial class MainWindow
     // ---- shortcuts ----
     private StackPanel KeysPanel(int cols)
     {
-        var p = new StackPanel(); var w = new WrapPanel(); foreach (var (g, ks) in AllKeys) { var c = new StackPanel { Width = cols == 1 ? 600 : 352, Margin = new(0, 0, 18, 6) }; c.Children.Add(Ui.Text(g, bold: true).M(0, 6, 0, 5)); foreach (var (k, what) in ks) { var d = new DockPanel { Margin = new(0, 2, 0, 2) }; var cap = new Border { Child = new TextBlock { Text = k, FontFamily = Themes.Mono, FontSize = 11, Margin = new(6, 2, 6, 2) }, BorderThickness = new(1), CornerRadius = new(3), HorizontalAlignment = HorizontalAlignment.Left }.Res(BackgroundProperty, "c.button").Res(BorderBrushProperty, "c.line2"); d.Children.Add(new Grid { Width = 172 }.With(cap).Dock(Dock.Left)); d.Children.Add(Ui.Text(what, "sec", small: true, wrap: true)); c.Children.Add(d); } w.Children.Add(c); } p.Children.Add(w); return p;
+        // which sections go under each other, so the columns end at about the same height
+        int[][] layout = cols switch { 1 => new[] { new[] { 0, 1, 2, 3, 4 } }, 2 => new[] { new[] { 0, 1, 3 }, new[] { 2, 4 } }, _ => new[] { new[] { 0, 3 }, new[] { 1, 2 }, new[] { 4 } } };
+        var all = new Grid(); for (int c = 0; c < layout.Length; c++)
+        {
+            all.ColumnDefinitions.Add(new()); var col = new StackPanel { Margin = new(c == 0 ? 0 : 16, 0, c == layout.Length - 1 ? 0 : 16, 0) }; if (c > 0) { var bar = Ui.Line(true); bar.HorizontalAlignment = HorizontalAlignment.Left; bar.VerticalAlignment = VerticalAlignment.Stretch; all.Children.Add(bar.Res(BackgroundProperty, "c.line2").At(0, c)); }
+            foreach (int i in layout[c])
+            {
+                var (name, keys) = AllKeys[i]; if (i != layout[c][0]) col.Children.Add(new Border { Height = 1, Margin = new(0, 16, 0, 12) }.Res(BackgroundProperty, "c.line2")); var h = Ui.Text(name, bold: true); h.FontSize = Themes.Current.TextSize + 3; col.Children.Add(h.M(8, 0, 0, 8)); int n = 0;
+                foreach (var (k, what) in keys)
+                {
+                    var row = new Grid { MinHeight = 30 }; if (n++ % 2 == 0) row.Children.Add(new Border { Opacity = 0.42 }.Res(BackgroundProperty, "c.button").Res(Border.CornerRadiusProperty, "r.control"));
+                    var cap = new Border { Child = new TextBlock { Text = k, FontFamily = Themes.Mono, FontSize = 11, Margin = new(6, 2, 6, 2) }, BorderThickness = new(1), CornerRadius = new(3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center }.Res(BackgroundProperty, "c.button").Res(BorderBrushProperty, "c.line2");
+                    var d = new DockPanel { Margin = new(8, 4, 8, 4) }; d.Children.Add(new Grid { Width = 170 }.With(cap).Dock(Dock.Left)); d.Children.Add(Ui.Text(what, "sec", small: true, wrap: true)); row.Children.Add(d); col.Children.Add(row);
+                }
+            }
+            all.Children.Add(col.At(0, c));
+        }
+        var p = new StackPanel(); p.Children.Add(all); return p;
     }
-    public void ShowKeys() { _keysOpen = true; var p = KeysPanel(2); p.Width = Math.Min(1110, Math.Floor((ActualWidth - 110) / 370) * 370); var s = Ui.Scroll(Ui.Col(Ui.Title("Keyboard shortcuts").M(0, 0, 0, 8), p)); s.MaxHeight = ActualHeight - 100; Over.Show(s, () => _keysOpen = false); }
+    public void ShowKeys() { _keysOpen = true; double room = ActualWidth - 110; int cols = room >= 1100 ? 3 : room >= 740 ? 2 : 1; var p = KeysPanel(cols); p.Width = Math.Min(room, cols * 420); var t = Ui.Title("Keyboard shortcuts").M(8, 0, 0, 0); var s = Ui.Scroll(Ui.Col(t, new Border { Height = 1, Margin = new(0, 12, 0, 14) }.Res(BackgroundProperty, "c.line2"), p)); s.MaxHeight = ActualHeight - 100; Over.Show(s, () => _keysOpen = false); }
 
     // ---- storage ----
     private StackPanel PageStorage()

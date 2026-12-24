@@ -15,7 +15,7 @@ namespace Orbit.App.UI;
 /// </summary>
 public sealed class FileView : FrameworkElement
 {
-    /// <summary>Rows of pictures are as tall as their longest name, so <c>Ys</c> says where each starts and <c>Pic</c> how tall its pictures are.</summary>
+    /// <summary>Rows of pictures are as tall as their tallest picture and longest name, so <c>Ys</c> says where each starts and <c>Pic</c> how tall its pictures are.</summary>
     private sealed record Group(string Title, int Start, int Count) { public double Y; public int Rows; public double[]? Ys; public double[]? Pic; }
 
     public Tab? Tab { get; private set; }
@@ -49,7 +49,8 @@ public sealed class FileView : FrameworkElement
     }
     private int _redraw;
     /// <summary>Many pictures arriving together make one redraw, and clicks and keys go first.</summary>
-    private void OnReady(string path) { if (Interlocked.Exchange(ref _redraw, 1) == 0) Dispatcher.BeginInvoke(async () => { await Task.Delay(50); _redraw = 0; InvalidateVisual(); }, DispatcherPriority.Background); }
+    private void OnReady(string path) { _came.Enqueue(path); if (Interlocked.Exchange(ref _redraw, 1) == 0) Dispatcher.BeginInvoke(async () => { await Task.Delay(50); _redraw = 0; Shaped(); InvalidateVisual(); }, DispatcherPriority.Background); }
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _came = new();
     private void OnFolder(string path) { OnReady(path); if (_tipFor?.Path == path) Dispatcher.BeginInvoke(FillTip); }
     private void OnAllIn(object who) { if (who == this) Dispatcher.BeginInvoke(() => { if (Tab?.Spec.Sort is "size" or "items") Tab.Resort(); }); }
 
@@ -67,7 +68,7 @@ public sealed class FileView : FrameworkElement
     private double RowH => Px(Math.Max(Themes.Current.RowHeight, S + 6));
     public double HeadH => Tab?.Spec.View == ViewMode.Details ? RowH + Px(4) : 0;
     private double LineH => Px(S * 1.36);
-    private const double GroupH = 32, Pad = 4, Gap = 2;
+    private const double GroupH = 32, Pad = 4, Least = 6;
     public double Total => _total;
     public double Page => Math.Max(0, ActualHeight - HeadH);
     public double Offset
@@ -87,10 +88,16 @@ public sealed class FileView : FrameworkElement
         Face(); _groups = new(); double w = Math.Max(50, ActualWidth); _sideMost = 0;
         if (Tab is null) { _total = 0; return; }
         var v = Tab.Spec.View; var items = Items; int size = Tab.Spec.IconSize;
-        if (v == ViewMode.Icons) { Measure(Px(Math.Max(size + Pad * 2, 74))); (_cellW, _cellH) = (Px(Math.Max(size + Pad * 2, 74)) + Px(Gap), Px(size) + LineH * 2 + Px(Pad * 3 + Gap)); }
-        else if (v == ViewMode.List) { Measure(0); (_cellW, _cellH) = (Px(Math.Min(w - 4, Math.Clamp(_longest + RowH + 20, 150, 460))), RowH); }
-        else { (_cellW, _cellH) = (w, RowH); Columns(); _side = Math.Min(_side, _sideMost); }
-        _cols = v == ViewMode.Details ? 1 : Math.Max(1, (int)((w - 4) / _cellW));
+        double room = w - Edge_ * 2; double gapY = 0;
+        // as many as fit, and what's left over is shared out between them, so there's never an empty strip at the end
+        if (v == ViewMode.Icons) { _boxW = Px(Math.Max(size + Pad * 2, 74)); Measure(_boxW); Shapes(); _cols = Math.Max(1, (int)(room / (_boxW + Least))); _cellW = Math.Max(_boxW, room / _cols); gapY = Px(Math.Clamp(_cellW - _boxW, Least, 16) + 2); _cellH = Px(size) + LineH * 2 + Px(Pad * 2) + gapY; }
+        else if (v == ViewMode.List)
+        {
+            Measure(0); _cellH = RowH; double want = Math.Clamp(_longest + RowH + 24, 150, 460);
+            if (Tab.Spec.Widths.TryGetValue("list", out double own)) { _cellW = Math.Clamp(own, 90, Math.Max(90, room)); _cols = Math.Max(1, (int)((room + 1) / _cellW)); } else { _cols = Math.Max(1, (int)Math.Round(room / want)); _cellW = room / _cols; }
+            _boxW = _cellW - Px(8);
+        }
+        else { (_cellW, _cellH, _boxW, _cols) = (w, RowH, w, 1); Columns(); _side = Math.Min(_side, _sideMost); }
         double y = v == ViewMode.Details ? 0 : Px(3); int start = 0;
         if (Tab.Spec.Group.Length == 0) _groups.Add(new("", 0, items.Count));
         else
@@ -101,13 +108,11 @@ public sealed class FileView : FrameworkElement
             g.Y = y; g.Rows = (g.Count + _cols - 1) / _cols;
             if (v == ViewMode.Icons)
             {
-                g.Ys = new double[g.Rows + 1]; g.Pic = new double[g.Rows]; double full = Px(size), low = Px(size * FolderShape), at = 0;
+                g.Ys = new double[g.Rows + 1]; g.Pic = new double[g.Rows]; double at = 0;
                 for (int r = 0; r < g.Rows; r++)
                 {
-                    int lines = 1; bool folders = true;
-                    for (int k = r * _cols, end = Math.Min(g.Count, k + _cols); k < end; k++) { int i = g.Start + k; lines = Math.Max(lines, _lines[i]); if (!items[i].IsDir || Tab.Path == PathX.ThisPc) folders = false; }
-                    // folders are wider than tall, so a row of only folders needn't leave room above them
-                    g.Pic[r] = folders ? low : full; g.Ys[r] = at; at += g.Pic[r] + lines * LineH + Px(Pad * 2.5 + Gap);
+                    int lines = 1; double tall = 0; for (int k = r * _cols, end = Math.Min(g.Count, k + _cols); k < end; k++) { int i = g.Start + k; lines = Math.Max(lines, _lines[i]); tall = Math.Max(tall, High(i, size)); }
+                    g.Pic[r] = Px(tall); g.Ys[r] = at; at += Px(Pad) + g.Pic[r] + Px(Pad) + lines * LineH + gapY;
                 }
                 g.Ys[g.Rows] = at;
             }
@@ -123,15 +128,54 @@ public sealed class FileView : FrameworkElement
         if (y < 0) return -1; if (g.Ys is not { } ys) return (int)(y / _cellH); if (y >= ys[g.Rows]) return g.Rows;
         int k = Array.BinarySearch(ys, y); return k >= 0 ? k : ~k - 1;
     }
-    private double Left => _cols > 1 || Tab?.Spec.View != ViewMode.Details ? Px(3) : 0;
+    private const double Edge_ = 3;
+    private double Left => Tab?.Spec.View != ViewMode.Details ? Px(Edge_) : 0;
+    private double _boxW;
+
+    // ---- how tall each picture is ----
+    /// <summary>For every file: how tall its picture is beside the size asked for, and the most pixels it has. Below zero while it isn't known.</summary>
+    private float[] _high = Array.Empty<float>(); private int[] _most = Array.Empty<int>(); private List<Entry>? _shaped; private string _shapedFor = ""; private float _guess; private readonly Dictionary<string, int> _index = new();
+    private double High(int i, double size)
+    {
+        double h = _high[i] < 0 ? _guess > 0 ? _guess : 1 : _high[i]; if (_most[i] == int.MaxValue) return h * size; return h * Math.Min(size, Math.Max(_most[i] * One, 48)); // a tiny picture isn't blown up
+    }
+    private void Shapes()
+    {
+        var items = Items; string k = $"{items.Count}|{Settings.I.Thumbnails}|{Themes.Current.WindowsFolders}|{Tab!.Spec.IconSize * _dpi > 64}"; if (ReferenceEquals(items, _shaped) && k == _shapedFor) return; _shaped = items; _shapedFor = k; _index.Clear(); _guess = 0;
+        if (_high.Length < items.Count) { _high = new float[items.Count + 64]; _most = new int[items.Count + 64]; } for (int i = 0; i < items.Count; i++) { _index[items[i].Path] = i; ShapeOne(i); }
+    }
+    private bool ShapeOne(int i)
+    {
+        var e = Items[i]; float h; int most = int.MaxValue; bool pic = (Settings.I.Thumbnails || e.IsDir) && Thumbs.Wants(e, (int)(Tab!.Spec.IconSize * _dpi)); var s = pic ? Thumbs.ShapeOf(e) : null;
+        if (pic && s is { High: > 0 } g) { h = g.High; most = g.Most; if (e.IsDir) h = Math.Min(h, 0.9f); else _guess = Math.Max(_guess, h); } else if (pic && s is null && !e.IsDir) h = -1; else h = (float)FileArt.High(e);
+        if (Tab!.Path == PathX.ThisPc) { h = 0.84f; most = int.MaxValue; } if (_high[i] == h && _most[i] == most) return false; _high[i] = h; _most[i] = most; return true;
+    }
+    /// <summary>Pictures have come in: rows get the height they need, and what's being looked at stays where it is.</summary>
+    private void Shaped()
+    {
+        bool any = false; float was = _guess; while (_came.TryDequeue(out var p)) if (ReferenceEquals(_shaped, Items) && _index.TryGetValue(p, out int i) && i < Items.Count) any |= ShapeOne(i);
+        if ((any || was != _guess) && Tab?.Spec.View == ViewMode.Icons) Hold(FirstSeen(), () => { });
+    }
+    /// <summary>The first row whose top can be seen.</summary>
+    private int FirstSeen() { foreach (var g in _groups) for (int r = Math.Max(0, RowAt(g, _offset - Top(g))); r < g.Rows; r++) if (Top(g) + RowTop(g, r) >= _offset - 1) return g.Start + r * _cols; return CellAt(new Point(Left + 5, HeadH + 5)); }
+    private void Hold(int i, Action change)
+    {
+        double was = i >= 0 && i < Items.Count ? RectOf(i).Y : 0; change(); Layout_(); if (i >= 0 && i < Items.Count && _offset > 0) { double now = RectOf(i).Y, at = _offset; _offset = -1; Offset = Math.Max(0, at + now - was); } else Offset = _offset; InvalidateVisual();
+    }
     private double Top(Group g) => g.Y + (g.Title.Length > 0 ? GroupH : 0);
     private Group? GroupOf(int i) { foreach (var g in _groups) if (i < g.Start + g.Count) return g; return null; }
     private Rect RectOf(int i)
     {
         if (GroupOf(i) is not { } g) return Rect.Empty; int k = i - g.Start, r = k / _cols; double t = RowTop(g, r);
-        return new(k % _cols * _cellW + Left, Px(HeadH + Top(g) + t - _offset), _cellW, (g.Ys is { } y ? y[r + 1] : t + _cellH) - t);
+        double x0 = Px(k % _cols * _cellW + Left), x1 = Px((k % _cols + 1) * _cellW + Left); return new(x0, Px(HeadH + Top(g) + t - _offset), _cols == 1 && Tab?.Spec.View == ViewMode.Details ? _cellW : x1 - x0, (g.Ys is { } y ? y[r + 1] : t + _cellH) - t);
     }
-    private int At(Point p)
+    /// <summary>The part of its cell a file really takes up: around the picture and its name. The rest is empty space.</summary>
+    private Rect BoxOf(int i)
+    {
+        var r = RectOf(i); if (r.IsEmpty) return r; if (Tab!.Spec.View == ViewMode.Details) return new(Px(2), r.Y, Math.Max(1, r.Width - Px(4)), r.Height - One); if (Tab.Spec.View == ViewMode.List) return new(r.X, r.Y, Math.Max(1, r.Width - Px(8)), r.Height - One);
+        double low = PicBottom(i), top = low - Px(High(i, Tab.Spec.IconSize)) - Px(Pad); return new(Px(r.X + (r.Width - _boxW) / 2), top, _boxW, low + Px(Pad) + _lines[i] * LineH + Px(2) - top);
+    }
+    private int CellAt(Point p)
     {
         if (p.Y < HeadH) return -1; double y = p.Y - HeadH + _offset;
         foreach (var g in _groups)
@@ -142,6 +186,10 @@ public sealed class FileView : FrameworkElement
         }
         return -1;
     }
+    /// <summary>The file here, or -1 over empty space.</summary>
+    internal int At(Point p) { int i = CellAt(p); if (i < 0) return -1; if (Tab!.Spec.View == ViewMode.Details) return i; var b = BoxOf(i); b.Height += One; return b.Contains(p) ? i : -1; }
+    internal (int cols, double left, double right, double gap) Spread() { var a = BoxOf(0); var z = BoxOf(Math.Min(_cols, Items.Count) - 1); return (_cols, a.X, ActualWidth - z.Right, _cols > 1 ? BoxOf(1).X - a.Right : 0); }
+    internal Rect Place(int i) => BoxOf(i); internal double PicTop(int i) => BoxOf(i).Y + Px(Pad);
     public void BringIntoView(int i)
     {
         if (i < 0 || i >= Items.Count) return;
@@ -151,16 +199,15 @@ public sealed class FileView : FrameworkElement
     /// <summary>Where the name of an item is, for renaming it in place.</summary>
     public Rect NameRect(int i)
     {
-        var r = RectOf(i); if (Tab!.Spec.View == ViewMode.Icons) { double y = PicBottom(i); return new Rect(r.X + 2, y + 2, r.Width - 4, LineH + 8); }
+        var r = BoxOf(i); if (Tab!.Spec.View == ViewMode.Icons) { double y = PicBottom(i); return new Rect(r.X + 2, y + 2, r.Width - 4, LineH + 8); }
         return new Rect(r.X + RowH + 8 - _side, r.Y, Tab.Spec.View == ViewMode.Details ? Math.Max(120, Columns()[0].w - RowH - 10) : r.Width - RowH - 10, r.Height);
     }
     private double PicBottom(int i) { var g = GroupOf(i)!; return RectOf(i).Y + Px(Pad) + g.Pic![(i - g.Start) / _cols]; }
     /// <summary>Changes the size or the view while whatever is under the mouse (or first on screen) stays where it is.</summary>
     public void Zoom(Action change)
     {
-        var m = Mouse.GetPosition(this); int i = IsMouseOver ? At(m) : -1; if (i < 0) i = At(new Point(Left + 5, HeadH + 5)); double was = i >= 0 ? RectOf(i).Y : 0;
-        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.LowQuality); _sharp.Stop(); _sharp.Start(); HideTip();
-        change(); Layout_(); if (i >= 0 && i < Items.Count && _offset > 0) { double now = RectOf(i).Y; _offset = -1; Offset = Math.Max(0, (Tab?.Offset ?? 0) + now - was); } else Offset = _offset; InvalidateVisual();
+        var m = Mouse.GetPosition(this); int i = IsMouseOver ? CellAt(m) : -1; if (i < 0) i = CellAt(new Point(Left + 5, HeadH + 5));
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.LowQuality); _sharp.Stop(); _sharp.Start(); HideTip(); Hold(i, change);
     }
     private readonly DispatcherTimer _sharp = new() { Interval = TimeSpan.FromMilliseconds(220) };
 
@@ -237,9 +284,10 @@ public sealed class FileView : FrameworkElement
         double at = -Math.Min(_side, _sideMost); var l = new List<(string, string, double, double)>(); foreach (var k in keys) { double cw = Px(w[k]); l.Add((k, Label(k), at, cw)); at += cw; } return l;
     }
     /// <summary>The column whose right edge is here.</summary>
-    private string? Edge(Point p) { if (Tab?.Spec.View != ViewMode.Details) return null; foreach (var c in Columns()) if (Math.Abs(p.X - c.x - c.w) < 5) return c.key; return null; }
+    private string? Edge(Point p) { if (Tab?.Spec.View == ViewMode.List) { int c = (int)Math.Round((p.X - Left + Px(4)) / _cellW); return c >= 1 && c <= _cols && p.Y < Total - _offset && Math.Abs(p.X - Left + Px(4) - c * _cellW) < 4 ? "list" + c : null; } if (Tab?.Spec.View != ViewMode.Details) return null; foreach (var c in Columns()) if (Math.Abs(p.X - c.x - c.w) < 5) return c.key; return null; }
     internal void SetWidth(string k, double w)
     {
+        if (k.StartsWith("list")) { Tab!.Spec.Widths["list"] = Math.Clamp(w, 90, Math.Max(90, ActualWidth - Edge_ * 2)); Layout_(); Offset = _offset; InvalidateVisual(); return; }
         var sp = Tab!.Spec; foreach (var c in Columns()) sp.Widths[c.key] = c.w; sp.Widths[k] = Math.Max(k == "name" ? 80 : 36, w);
         double all = Columns0(); sp.WideAt = all > ActualWidth + 1 ? ActualWidth : 0; Columns(); _side = Math.Min(_side, _sideMost); InvalidateVisual(); Scrolled?.Invoke();
     }
@@ -286,6 +334,7 @@ public sealed class FileView : FrameworkElement
             double top = HeadH + Top(g) - _offset; int r0 = Math.Max(0, RowAt(g, HeadH - top)), r1 = Math.Min(g.Rows - 1, RowAt(g, h - top));
             for (int i = r0 * _cols; i <= Math.Min(g.Count - 1, r1 * _cols + _cols - 1); i++) { if (first < 0) first = g.Start + i; last = g.Start + i; Draw(d, g.Start + i, v, cols); }
         }
+        if (v == ViewMode.List && _edge is { } ek && int.TryParse(ek[4..], out int en)) d.DrawRectangle(B("line2"), null, new Rect(Px(Left + en * _cellW - 4), 0, One, h));
         if (_band is { } b && _bandFrom is { }) d.DrawRectangle(new SolidColorBrush(((SolidColorBrush)B("edge")).Color) { Opacity = 0.18 }, new Pen(B("edge"), 1), b);
         d.Pop();
         if (cols is not null) DrawHead(d, cols, w);
@@ -298,7 +347,7 @@ public sealed class FileView : FrameworkElement
         int px = v == ViewMode.Icons ? (int)(Tab!.Spec.IconSize * _dpi) : (int)(RowH * _dpi);
         if (Settings.I.Thumbnails)
         {
-            if (last >= 0) for (int i = last + 1, n = Math.Min(Items.Count, last + 1 + (last - first + 1)); i < n; i++) { var e = Items[i]; if (!Thumbs.Wants(e)) continue; Thumbs.Peek(e, px, out bool ok); if (!ok) _miss.Add((e, px)); }
+            if (last >= 0) for (int i = last + 1, n = Math.Min(Items.Count, last + 1 + (last - first + 1)); i < n; i++) { var e = Items[i]; if (!Thumbs.Wants(e, px)) continue; Thumbs.Peek(e, px, out bool ok); if (!ok) _miss.Add((e, px)); }
             Thumbs.See(this, _miss.ToArray()); if (!Tab!.Loading) Thumbs.Rest(this, Items, px);
         }
         if (Tab!.Path == PathX.ThisPc || !Folders.Can(Tab.Path)) { if (_seenItems is not null) { _seenItems = null; Folders.Leave(this); } return; }
@@ -321,8 +370,7 @@ public sealed class FileView : FrameworkElement
     private void Draw(DrawingContext d, int i, ViewMode v, List<(string key, string label, double x, double w)>? cols)
     {
         var e = Items[i]; var r = RectOf(i); bool sel = Tab!.Selected.Contains(e.Path), focus = i == Tab.Focus && IsActivePane && IsKeyboardFocusWithin, pc = Tab.Path == PathX.ThisPc;
-        // the gap is one whole pixel after every row, whatever the scaling
-        var box = v == ViewMode.Icons ? new Rect(r.X, r.Y, r.Width - Px(Gap), r.Height - Px(Gap)) : new Rect(v == ViewMode.Details ? Px(2) : r.X, r.Y, r.Width - Px(4), r.Height - One);
+        var box = BoxOf(i);
         double rad = v == ViewMode.Icons ? Themes.Current.Corners : Math.Min(2, Themes.Current.Corners);
         if (sel) { if (!IsActivePane) d.PushOpacity(0.6); d.DrawRoundedRectangle(B("select"), null, box, rad, rad); if (!IsActivePane) d.Pop(); }
         else if (i == _hover) d.DrawRoundedRectangle(B("hover"), null, box, rad, rad);
@@ -332,26 +380,27 @@ public sealed class FileView : FrameworkElement
         string kind = Kinds.Kind(e), shown = Tab.Shown(e); double scale = Themes.Current.IconScale; if (e.IsDir && !pc) _dirs.Add(e.Path);
         if (Tab.Marks is not null && Tab.Marks.TryGetValue(e.Path, out var mark) && mark != Mark.Same)
             d.DrawRoundedRectangle(B(mark switch { Mark.OnlyHere => "good", Mark.Newer => "accent", Mark.Older => "faint", _ => "warn" }), null, new Rect(box.X, box.Y + 3, 3, Math.Max(1, box.Height - 6)), 1.5, 1.5);
-        ImageSource? img = null; bool sharp = true; bool pic = Thumbs.Wants(e) && (Settings.I.Thumbnails || e.IsDir);
-        if (pic) { int px = v == ViewMode.Icons ? (int)(Tab.Spec.IconSize * _dpi) : (int)(RowH * _dpi); img = Thumbs.Peek(e, px, out sharp); if (!sharp) _miss.Add((e, px)); }
+        ImageSource? img = null; bool sharp = true; int px = v == ViewMode.Icons ? (int)(Tab.Spec.IconSize * _dpi) : (int)(RowH * _dpi); bool pic = Thumbs.Wants(e, px) && (Settings.I.Thumbnails || e.IsDir);
+        if (pic) { img = Thumbs.Peek(e, px, out sharp); if (!sharp) _miss.Add((e, px)); }
 
         if (v == ViewMode.Icons)
         {
-            double size = Px(Tab.Spec.IconSize), bottom = PicBottom(i), high = bottom - r.Y - Px(Pad); var area = new Rect(Px(r.X + (box.Width - size) / 2), bottom - high, size, high);
-            if (img is not null) Picture(d, img, area, e.IsDir || !sharp, true);
-            else if (e.IsDir && !pc) FolderArt.Draw(d, new Rect(area.X, area.Bottom - size * FolderShape, size, size * FolderShape), Full(e), FolderColour());
+            double size = Px(Tab.Spec.IconSize), bottom = PicBottom(i), high = bottom - r.Y - Px(Pad); var area = new Rect(Px(box.X + (box.Width - size) / 2), bottom - high, size, high); Rect at = area;
+            if (img is not null) at = Picture(d, img, area, e.IsDir || !sharp, true);
+            else if (!pc && FileArt.Draw(d, e, new Rect(area.X, bottom - size, size, size), true, !e.IsDir || Full(e))) { }
             else Glyph(d, Kinds.GlyphOf(e), B(pc ? "document" : kind), size * 0.74, area.X + size / 2, area.Bottom - size * 0.42);
+            if (img is not null && Papers.IsCover(e.Ext) && size >= 90) FileArt.Tag(d, e.Ext, at, size);
             if (img is not null && kind == "video") { double q = Math.Clamp(size * 0.09, 7, 14); var c = new Point(area.Right - q - 4, area.Bottom - q - 4); d.DrawEllipse(Shade, null, c, q, q); Glyph(d, "\uE768", Brushes.White, q, c.X + 1, c.Y); }
-            double y = Px(bottom + Pad); foreach (var t in NameLines(shown, B("text"), box.Width)) { double x = t.MaxTextWidth > 0 ? Math.Min(t.Width, box.Width) : t.Width; d.DrawText(t, new Point(Px(r.X + (box.Width - x) / 2), y)); y += LineH; }
+            double y = Px(bottom + Pad); foreach (var t in NameLines(shown, B("text"), box.Width)) { double x = t.MaxTextWidth > 0 ? Math.Min(t.Width, box.Width) : t.Width; d.DrawText(t, new Point(Px(box.X + (box.Width - x) / 2), y)); y += LineH; }
         }
         else
         {
             double cy = r.Y + r.Height / 2, isz = Px(Math.Min(r.Height - 3, 17 * scale)), left = cols is null ? r.X : cols[0].x, ix = left + 6 + isz / 2;
             if (img is not null) Picture(d, img, new Rect(Px(ix - isz / 2), Px(cy - isz / 2), isz, isz), e.IsDir || !sharp, false);
-            else if (e.IsDir && !pc) FolderArt.Draw(d, new Rect(ix - isz / 2, cy - isz * FolderShape / 2, isz, isz * FolderShape), Full(e), FolderColour());
+            else if (!pc && FileArt.Draw(d, e, new Rect(ix - isz / 2, cy - isz / 2, isz, isz), false, !e.IsDir || Full(e))) { }
             else Glyph(d, Kinds.GlyphOf(e), B(pc ? "document" : kind), Math.Min(r.Height - 6, 15 * scale), ix, cy);
             double tx = isz + 14;
-            if (cols is null) { var t = Text(shown, B("text"), r.Width - tx - 8); d.DrawText(t, new Point(Px(left + tx), Px(cy - t.Height / 2))); }
+            if (cols is null) { var t = Text(shown, B("text"), Math.Max(8, box.Width - tx - 6)); d.DrawText(t, new Point(Px(left + tx), Px(cy - t.Height / 2))); }
             else foreach (var c in cols)
             {
                 string s = Cell(e, c.key); if (s.Length == 0 || c.x > ActualWidth || c.x + c.w < 0) continue; bool right = c.key is "size" or "items"; double x = c.key == "name" ? c.x + tx : c.x + 8, cw = c.key == "name" ? c.w - tx - 6 : c.w - 16; if (cw < 6) continue;
@@ -361,13 +410,11 @@ public sealed class FileView : FrameworkElement
         if (dim) d.Pop();
     }
     private static readonly Brush Shade = Frozen(Color.FromArgb(170, 0, 0, 0)); private static Brush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
-    private const double FolderShape = 0.8;
     private static bool Full(Entry e) => Folders.Of(e.Path) is not { Items: 0 };
-    private static Color FolderColour() => Themes.Current.WindowsFolders ? FolderArt.Yellow : ((SolidColorBrush)B("folder")).Color;
-    private void Picture(DrawingContext d, ImageSource img, Rect a, bool grow, bool bottom)
+    private Rect Picture(DrawingContext d, ImageSource img, Rect a, bool grow, bool bottom)
     {
         double k = Math.Min(a.Width / img.Width, a.Height / img.Height); if (!grow && bottom) k = Math.Min(k, Math.Max(One, 48 / Math.Max(img.Width, img.Height))); // a tiny picture isn't blown up
-        double w = Math.Max(One, Px(img.Width * k)), h = Math.Max(One, Px(img.Height * k)); d.DrawImage(img, new Rect(Px(a.X + (a.Width - w) / 2), bottom ? a.Bottom - h : Px(a.Y + (a.Height - h) / 2), w, h));
+        double w = Math.Max(One, Px(img.Width * k)), h = Math.Max(One, Px(img.Height * k)); var to = new Rect(Px(a.X + (a.Width - w) / 2), bottom ? a.Bottom - h : Px(a.Y + (a.Height - h) / 2), w, h); d.DrawImage(img, to); return to;
     }
 
     // ---- resting on something shows what it is ----
@@ -382,7 +429,7 @@ public sealed class FileView : FrameworkElement
 
     // ---- the mouse ----
     private Point? _press, _bandFrom; private Rect? _band; private int _pressed = -1; private HashSet<string> _bandBase = new(); private bool _dragged;
-    private Point? _auto; private Point _autoAt; private bool _autoMoved; private int _autoItem = -1; private string? _resize; private double _resizeFrom; private string? _headDrag; private double _headFrom, _headAt; private bool _headMoved; private int _wheel;
+    private Point? _auto; private Point _autoAt; private bool _autoMoved; private int _autoItem = -1; private string? _resize; private double _resizeFrom; private string? _headDrag; private double _headFrom, _headAt; private bool _headMoved; private int _wheel; private string? _edge;
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
     {
@@ -393,6 +440,7 @@ public sealed class FileView : FrameworkElement
             _auto = _autoAt = p; _autoMoved = false; _autoItem = i; CaptureMouse(); CompositionTarget.Rendering += AutoScroll; Cursor = Cursors.ScrollNS; InvalidateVisual(); e.Handled = true; return;
         }
         if (p.Y < HeadH) { if (e.ChangedButton == MouseButton.Left) HeaderDown(p, e.ClickCount); e.Handled = true; return; }
+        if (e.ChangedButton == MouseButton.Left && Tab.Spec.View == ViewMode.List && Edge(p) is { } le) { if (e.ClickCount == 2) { Tab.Spec.Widths.Remove("list"); Refresh(); } else { _resize = le; CaptureMouse(); } e.Handled = true; return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control), shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         if (e.ChangedButton == MouseButton.Right)
         {
@@ -403,7 +451,7 @@ public sealed class FileView : FrameworkElement
         _press = p; _pressed = i; _dragged = false;
         if (i < 0) { _bandBase = ctrl || shift ? new(Tab.Selected) : new(); if (!ctrl && !shift) Tab.Selected.Clear(); _bandFrom = new(p.X, p.Y + _offset); Changed(); }
         else if (shift) Range(i, ctrl);
-        else if (ctrl) { if (!Tab.Selected.Remove(Items[i].Path)) Tab.Selected.Add(Items[i].Path); Tab.Focus = Tab.Anchor = i; Changed(); }
+        else if (ctrl) { if (!Tab.Selected.Remove(Items[i].Path)) Tab.Selected.Add(Items[i].Path); Tab.Focus = Tab.Anchor = i; _ranged = null; Changed(); }
         else if (!Tab.Selected.Contains(Items[i].Path)) Pick(i);
         CaptureMouse(); e.Handled = true;
     }
@@ -412,6 +460,7 @@ public sealed class FileView : FrameworkElement
     {
         var p = e.GetPosition(this);
         if (_auto is { } a) { _autoAt = p; if (Math.Abs(p.Y - a.Y) > 6) _autoMoved = true; return; }
+        if (_resize is { } rl && rl.StartsWith("list")) { SetWidth(rl, (p.X - Left + Px(4)) / int.Parse(rl[4..])); return; }
         if (_resize is { } rk) { SetWidth(rk, p.X - _resizeFrom); return; }
         if (_headDrag is not null) { if (!_headMoved && Math.Abs(p.X - _headFrom) < 7) return; if (_headDrag is "name" or "folder") return; _headMoved = true; _headAt = p.X; InvalidateVisual(); return; }
         if (_press is { } s && e.LeftButton == MouseButtonState.Pressed)
@@ -421,7 +470,7 @@ public sealed class FileView : FrameworkElement
             return;
         }
         int h = At(p); if (h != _hover) { _hover = h; InvalidateVisual(); HideTip(); if (h >= 0) _tipTimer.Start(); }
-        Cursor = p.Y < HeadH && Edge(p) is not null ? Cursors.SizeWE : null;
+        string? edge = p.Y < HeadH || Tab?.Spec.View == ViewMode.List ? Edge(p) : null; Cursor = edge is not null ? Cursors.SizeWE : null; if (Tab?.Spec.View != ViewMode.List) edge = null; if (edge != _edge) { _edge = edge; InvalidateVisual(); }
     }
     private void Band(Point p, Point from)
     {
@@ -432,7 +481,7 @@ public sealed class FileView : FrameworkElement
         foreach (var g in _groups)
         {
             double t = Top(g); int r0 = Math.Max(0, RowAt(g, y0 - t)), r1 = Math.Min(g.Rows - 1, RowAt(g, y1 - t));
-            for (int k = r0 * _cols; k <= Math.Min(g.Count - 1, r1 * _cols + _cols - 1) && r1 >= 0; k++) if (_band.Value.IntersectsWith(RectOf(g.Start + k))) now.Add(Items[g.Start + k].Path);
+            for (int k = r0 * _cols; k <= Math.Min(g.Count - 1, r1 * _cols + _cols - 1) && r1 >= 0; k++) if (_band.Value.IntersectsWith(BoxOf(g.Start + k))) now.Add(Items[g.Start + k].Path);
         }
         Tab!.Selected = now; Changed();
     }
@@ -449,7 +498,7 @@ public sealed class FileView : FrameworkElement
         _press = _bandFrom = null; _band = null; ReleaseMouseCapture(); InvalidateVisual();
     }
     protected override void OnLostMouseCapture(MouseEventArgs e) { if (_auto is not null) EndAuto(); _bandFrom = null; _band = null; _resize = null; _headDrag = null; _headMoved = false; InvalidateVisual(); }
-    protected override void OnMouseLeave(MouseEventArgs e) { HideTip(); if (_hover >= 0) { _hover = -1; InvalidateVisual(); } }
+    protected override void OnMouseLeave(MouseEventArgs e) { HideTip(); if (_hover >= 0 || _edge is not null) { _hover = -1; _edge = null; InvalidateVisual(); } }
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         e.Handled = true; HideTip();
@@ -484,10 +533,12 @@ public sealed class FileView : FrameworkElement
     public void Pick(int i) { if (Tab is null || i < 0 || i >= Items.Count) return; Tab.Selected = new() { Items[i].Path }; Tab.Focus = Tab.Anchor = i; Changed(); }
     private void Range(int i, bool add)
     {
-        int a = Math.Clamp(Tab!.Anchor, 0, Items.Count - 1); var s = add ? new HashSet<string>(Tab.Selected) : new();
+        // with Ctrl, what was selected before stays, and only the stretch from the last one chosen follows along
+        if (add && !ReferenceEquals(Tab!.Selected, _ranged)) _kept = new(Tab.Selected); int a = Math.Clamp(Tab!.Anchor, 0, Items.Count - 1); var s = add ? new HashSet<string>(_kept) : new();
         for (int k = Math.Min(a, i); k <= Math.Max(a, i); k++) s.Add(Items[k].Path);
-        Tab.Selected = s; Tab.Focus = i; Changed();
+        Tab.Selected = s; _ranged = add ? s : null; Tab.Focus = i; Changed();
     }
+    private HashSet<string>? _ranged; private HashSet<string> _kept = new();
     public void SelectAll() { if (Tab is null) return; Tab.Selected = Items.Select(e => e.Path).ToHashSet(); Changed(); }
     public void Invert() { if (Tab is null) return; Tab.Selected = Items.Select(e => e.Path).Where(p => !Tab.Selected.Contains(p)).ToHashSet(); Changed(); }
 
@@ -519,16 +570,18 @@ public sealed class FileView : FrameworkElement
             case Key.End: to = n - 1; break;
             case Key.Enter when n > 0 && Tab.Selected.Count > 0: Opened?.Invoke(Items[f]); e.Handled = true; return;
             case Key.Space when (DateTime.Now - _typed).TotalSeconds > 1:
-                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && n > 0) { if (!Tab.Selected.Remove(Items[f].Path)) Tab.Selected.Add(Items[f].Path); Changed(); } else PreviewAsked?.Invoke();
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && n > 0) { if (!Tab.Selected.Remove(Items[f].Path)) Tab.Selected.Add(Items[f].Path); Tab.Focus = Tab.Anchor = f; _ranged = null; Changed(); } else PreviewAsked?.Invoke();
                 e.Handled = true; return;
             default: return;
         }
         e.Handled = true; if (n == 0) return;
         if (Tab.Selected.Count == 0 && Tab.Focus <= 0 && e.Key is Key.Down or Key.Right && Tab.Selected.Count == 0) to = 0;
         to = Math.Clamp(to, 0, n - 1);
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) Range(to, false); else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { Tab.Focus = to; InvalidateVisual(); } else Pick(to);
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) Range(to, Keyboard.Modifiers.HasFlag(ModifierKeys.Control)); else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { Tab.Focus = to; InvalidateVisual(); } else Pick(to);
         BringIntoView(to);
     }
+    /// <summary>Where an arrow key leads from here, for the preview.</summary>
+    public int Beside(Key k) { int f = Math.Clamp(Tab!.Focus, 0, Math.Max(0, Items.Count - 1)); return Math.Clamp(k switch { Key.Down => Down(f, _cols), Key.Up => Down(f, -_cols), Key.Right => f + 1, _ => f - 1 }, 0, Math.Max(0, Items.Count - 1)); }
     /// <summary>One row up or down, staying in the same column across groups.</summary>
     private int Down(int i, int by)
     {
@@ -578,10 +631,17 @@ internal static class FolderArt
     private static readonly Geometry Back = G("M0,8 C0,3 3,0 8,0 L34,0 C37,0 39,1 41,3 L48,11 L92,11 C97,11 100,14 100,19 L100,60 L0,60 Z"), Paper = G("M4,20 C4,17 6,15 9,15 L91,15 C94,15 96,17 96,20 L96,50 L4,50 Z"), Front = G("M0,27 C0,23 3,20 7,20 L93,20 C97,20 100,23 100,27 L100,73 C100,77 97,80 93,80 L7,80 C3,80 0,77 0,73 Z"), EmptyFront = G("M0,22 L36,22 C39,22 41,21 43,19 L46,17 C48,15 50,14 53,14 L93,14 C97,14 100,17 100,21 L100,73 C100,77 97,80 93,80 L7,80 C3,80 0,77 0,73 Z");
     private static Geometry G(string s) { var g = Geometry.Parse(s); g.Freeze(); return g; }
     private static readonly Dictionary<Color, (Brush back, Brush front)> Paint = new(); private static readonly Brush Sheet = new SolidColorBrush(Color.FromRgb(0xF4, 0xF6, 0xF8));
-    public static void Draw(DrawingContext d, Rect r, bool full, Color c)
+    private static readonly Brush Tape = F(0x4A, 0x50, 0x5C), Tooth = F(0xE6, 0xEA, 0xF0), Pull = F(0xF7, 0xF9, 0xFC); private static readonly Pen Rim = new(Tape, 2); private static Brush F(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
+    /// <summary>The zip down the front of an archive's folder.</summary>
+    private static void Zip(DrawingContext d, bool small)
     {
-        if (!Paint.TryGetValue(c, out var p)) { var f = new LinearGradientBrush(Themes.Mix(c, Colors.White, 0.5), c, 50); f.Freeze(); var b = new SolidColorBrush(Themes.Mix(c, Color.FromRgb(255, 150, 0), 0.45)); b.Freeze(); if (Paint.Count > 40) Paint.Clear(); Paint[c] = p = (b, f); }
-        d.PushTransform(new MatrixTransform(r.Width / 100, 0, 0, r.Height / 80, r.X, r.Y)); d.DrawGeometry(p.back, null, Back); if (full) { d.DrawGeometry(Sheet, null, Paper); d.DrawGeometry(p.front, null, Front); } else d.DrawGeometry(p.front, null, EmptyFront); d.Pop();
+        if (small) { d.DrawRectangle(Tape, null, new Rect(60, 14, 20, 66)); for (int y = 14; y < 80; y += 22) d.DrawRectangle(Tooth, null, new Rect(60, y, 20, 11)); return; }
+        d.DrawRectangle(Tape, null, new Rect(63, 14, 14, 66)); for (int i = 0; 16 + i * 5 < 79; i++) d.DrawRectangle(Tooth, null, new Rect(i % 2 == 0 ? 65 : 69.5, 16 + i * 5, 5.5, 3)); d.DrawRoundedRectangle(Pull, Rim, new Rect(63.5, 36, 13, 20), 3, 3); d.DrawRoundedRectangle(Tape, null, new Rect(67.5, 46, 5, 6.5), 1.5, 1.5);
+    }
+    public static void Draw(DrawingContext d, Rect r, bool full, Color c, bool zip = false)
+    {
+        if (!Paint.TryGetValue(c, out var p)) { var f = new LinearGradientBrush(Themes.Mix(c, Colors.White, 0.5), c, 50); f.Freeze(); var b = new SolidColorBrush(c == Yellow ? Themes.Mix(c, Color.FromRgb(255, 150, 0), 0.45) : Themes.Mix(c, Colors.Black, 0.28)); b.Freeze(); if (Paint.Count > 40) Paint.Clear(); Paint[c] = p = (b, f); }
+        d.PushTransform(new MatrixTransform(r.Width / 100, 0, 0, r.Height / 80, r.X, r.Y)); d.DrawGeometry(p.back, null, Back); if (full) { d.DrawGeometry(Sheet, null, Paper); d.DrawGeometry(p.front, null, Front); } else d.DrawGeometry(p.front, null, EmptyFront); if (zip) Zip(d, r.Height < 30); d.Pop();
     }
 }
 

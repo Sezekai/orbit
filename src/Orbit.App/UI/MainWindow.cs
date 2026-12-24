@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
     public PaneView Active { get; private set; } = null!;
     public Overlay Over { get; } = new();
     private readonly Grid _root = new(), _mid = new(), _panes = new() { Focusable = false };
-    private readonly StackPanel _side = new() { Margin = new(6, 6, 6, 10) }; private readonly Border _sideBox = new() { BorderThickness = new(0, 0, 1, 0) };
+    private readonly StackPanel _side = new() { Margin = new(6, 0, 6, 10) }; private ScrollViewer _sideScroll = null!; private readonly Border _sideBox = new() { BorderThickness = new(0, 0, 1, 0) };
     private readonly Border _preview = new() { BorderThickness = new(1, 0, 0, 0) }; private readonly PreviewBox _previewBox = new(); private readonly StackPanel _previewInfo = new() { Margin = new(14, 10, 14, 12) };
     private readonly StackPanel _toasts = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(0, 0, 18, 14) };
     private Button _back = null!, _fwd = null!, _up = null!, _view = null!, _max = null!, _updateBtn = null!; private Border _titleBar = null!, _toolbar = null!;
@@ -89,7 +89,7 @@ public sealed partial class MainWindow : Window
 
         // sidebar, panes, preview
         _mid.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); _mid.ColumnDefinitions.Add(new()); _mid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _sideBox.Child = Ui.Scroll(_side); _sideBox.Res(BackgroundProperty, "c.side").Res(BorderBrushProperty, "c.line"); _sideBox.Width = Settings.I.SidebarWidth; _sideBox.Visibility = Settings.I.Sidebar ? Visibility.Visible : Visibility.Collapsed; _mid.Children.Add(_sideBox);
+        var hide = Ui.Icon("\uE89F", ToggleSidebar, "Hide this bar (Ctrl+B)"); hide.Width = 30; hide.Height = 26; hide.Focusable = false; hide.HorizontalAlignment = HorizontalAlignment.Right; var sd = new DockPanel(); sd.Children.Add(hide.M(0, 4, 8, 0).Dock(Dock.Top)); sd.Children.Add(_sideScroll = Ui.Scroll(_side)); _sideBox.Child = sd; _sideBox.Res(BackgroundProperty, "c.side").Res(BorderBrushProperty, "c.line"); _sideBox.Width = Settings.I.SidebarWidth; _sideBox.Visibility = Settings.I.Sidebar ? Visibility.Visible : Visibility.Collapsed; _mid.Children.Add(_sideBox);
         _mid.Children.Add(Grip(_sideBox, false, w => Settings.I.SidebarWidth = w, 130, 460).At(0, 0)); _panes.Res(Panel.BackgroundProperty, "c.line2"); _mid.Children.Add(_panes.At(0, 1));
         var pd = new DockPanel(); pd.Children.Add(_previewInfo.Dock(Dock.Bottom)); pd.Children.Add(_previewBox.M(8, 8, 8, 0)); _preview.Child = pd; _preview.Res(BackgroundProperty, "c.side").Res(BorderBrushProperty, "c.line"); _preview.Width = Settings.I.PreviewWidth; _preview.Visibility = Settings.I.Preview ? Visibility.Visible : Visibility.Collapsed;
         _mid.Children.Add(_preview.At(0, 2)); _mid.Children.Add(Grip(_preview, true, w => Settings.I.PreviewWidth = w, 200, 900).At(0, 2)); var mid = new Grid(); mid.Children.Add(_mid); mid.Children.Add(_toasts); _root.Children.Add(mid.At(2));
@@ -151,8 +151,10 @@ public sealed partial class MainWindow : Window
         for (int c = 0; c < cols; c++) { if (c > 0) _panes.ColumnDefinitions.Add(new() { Width = new(3) }); _panes.ColumnDefinitions.Add(new() { MinWidth = 120 }); }
         for (int r = 0; r < rows; r++) { if (r > 0) _panes.RowDefinitions.Add(new() { Height = new(3) }); _panes.RowDefinitions.Add(new() { MinHeight = 100 }); }
         for (int c = 1; c < cols; c++) _panes.Children.Add(Splitter(true).At(0, c * 2 - 1, rows * 2 - 1)); for (int r = 1; r < rows; r++) _panes.Children.Add(Splitter(false).At(r * 2 - 1, 0, 1, cols * 2 - 1));
-        for (int i = 0; i < n; i++) { int r = i / cols, c = i % cols, span = i == n - 1 ? (cols - c) * 2 - 1 : 1; Panes[i].Number = i + 1; _panes.Children.Add(Panes[i].At(r * 2, c * 2, 1, span)); }
+        for (int i = 0; i < n; i++) { int r = i / cols, c = i % cols, span = i == n - 1 ? (cols - c) * 2 - 1 : 1; Panes[i].Number = i + 1; _panes.Children.Add(Panes[i].At(r * 2, c * 2, 1, span)); } ShowBar();
     }
+    /// <summary>While the left bar is hidden, the first pane has the button that brings it back, in the same corner.</summary>
+    private void ShowBar() { for (int i = 0; i < Panes.Count; i++) Panes[i].BarButton = i == 0 && !Settings.I.Sidebar; }
     private static GridSplitter Splitter(bool v) { var g = new GridSplitter { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = v ? GridResizeDirection.Columns : GridResizeDirection.Rows, ResizeBehavior = GridResizeBehavior.PreviousAndNext, Focusable = false }; return g.Res(BackgroundProperty, "c.line"); }
     public void Activate(PaneView p, bool force = false) { if (Active == p && !force) return; Active = p; foreach (var x in Panes) x.Look(x == p, Panes.Count > 1); TabChanged(p); SelectionChanged(p); }
     private void CyclePane(int by) { var p = Panes[(Panes.IndexOf(Active) + by + Panes.Count) % Panes.Count]; Activate(p); p.View.Focus(); }
@@ -201,21 +203,21 @@ public sealed partial class MainWindow : Window
 
     private void Sidebar()
     {
-        double at = _sideBox.Child is ScrollViewer sv0 ? sv0.VerticalOffset : 0; _side.Children.Clear(); _links.Clear(); if (Active is null) return; double high = Math.Max(26, Themes.Current.RowHeight + 2);
-        void Head(string s) => _side.Children.Add(Ui.Text(s, "faint", small: true).M(8, 10, 0, 3));
+        double at = _sideScroll.VerticalOffset; _side.Children.Clear(); _links.Clear(); if (Active is null) return; double high = Math.Max(26, Themes.Current.RowHeight + 2);
+        void Head(string s) => _side.Children.Add(Ui.Text(s, "faint", small: true).M(8, _side.Children.Count == 0 ? 0 : 10, 0, 3));
         Button Row(string name, string glyph, string colour, Action go, string? tip = null)
         {
-            var d = new DockPanel(); var g = Ui.Glyph(glyph, 14, colour); g.Width = 20; d.Children.Add(g.M(18).Dock(Dock.Left)); d.Children.Add(Ui.Text(name).M(7));
+            var d = new DockPanel(); var g = Ui.Glyph(glyph, 14, colour); g.Width = 20; d.Children.Add(g.M(24).Dock(Dock.Left)); d.Children.Add(Ui.Text(name).M(7));
             var b = new Button { Content = d, Style = Ui.S("Flat"), HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new(2, 0, 6, 0), Height = high, ToolTip = tip, Focusable = false }; b.Click += (_, _) => go(); _side.Children.Add(b); return b;
         }
         // one place: an arrow to open it up, its picture, its name, and for a drive how full it is, all inside the same highlight
         void Place(string name, string path, string glyph, string colour, bool pinned = false, string? note = null, double used = -1, string? space = null, string section = "", int deep = 0, bool more = true)
         {
             string key = section + "|" + path; bool open = more && IsOpen(key); var line = new DockPanel { Height = high };
-            var arrow = new Border { Width = 18, Background = Brushes.Transparent, Child = Ui.Glyph(open ? "\uE70D" : "\uE76C", 8, "faint"), Visibility = more ? Visibility.Visible : Visibility.Hidden, ToolTip = open ? "Close" : "Show the folders inside" }; arrow.MouseLeftButtonDown += (_, e) => { e.Handled = true; Expand(key, path, !open); }; line.Children.Add(arrow.Dock(Dock.Left));
+            var mark = Ui.Glyph(open ? "\uE70D" : "\uE76C", 13, "sec"); var arrow = new Border { Width = 24, Height = Math.Min(24, high - 2), VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, CornerRadius = new(4), Child = mark, Visibility = more ? Visibility.Visible : Visibility.Hidden, ToolTip = open ? "Close" : "Show the folders inside" }; arrow.MouseEnter += (_, _) => { arrow.Res(Border.BackgroundProperty, "c.accent"); mark.Res(TextBlock.ForegroundProperty, "c.onaccent"); }; arrow.MouseLeave += (_, _) => { arrow.Background = Brushes.Transparent; mark.Res(TextBlock.ForegroundProperty, "c.sec"); }; arrow.MouseLeftButtonDown += (_, e) => { e.Handled = true; Expand(key, path, !open); }; line.Children.Add(arrow.Dock(Dock.Left));
             FrameworkElement g; if (glyph == "folder") g = new FolderMark { Width = 16, Height = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new(2, 0, 2, 0) }; else { g = Ui.Glyph(glyph, 14, colour); g.Width = 20; } line.Children.Add(g.Dock(Dock.Left));
-            if (note is { Length: > 0 }) line.Children.Add(Ui.Text(note, "faint", small: true).Dock(Dock.Right)); line.Children.Add(Ui.Text(name).M(7)); var all = Ui.Col(line);
-            if (used >= 0) { var bar = new Grid { Height = 4, Margin = new(45, -1, 8, 6) }; bar.ColumnDefinitions.Add(new() { Width = new(used, GridUnitType.Star) }); bar.ColumnDefinitions.Add(new() { Width = new(1 - used, GridUnitType.Star) }); bar.Children.Add(new Border { CornerRadius = new(2) }.Res(Border.BackgroundProperty, "c.line2").At(0, 0, 1, 2)); bar.Children.Add(new Border { CornerRadius = new(2) }.Res(Border.BackgroundProperty, used > 0.8 ? "c.danger" : "c.space")); all.Children.Add(bar); }
+            if (note is { Length: > 0 }) line.Children.Add(Ui.Text(note, "faint", small: true).Dock(Dock.Right)); if (used >= 0) { var both = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left }; both.Children.Add(Ui.Text($"{Math.Round(used * 100):0}% full", used > 0.8 ? "sec" : "faint", small: true).M(8, 1).Dock(Dock.Right)); both.Children.Add(Ui.Text(name).M(7)); line.Children.Add(both); } else line.Children.Add(Ui.Text(name).M(7)); var all = Ui.Col(line);
+            if (used >= 0) { var bar = new Grid { Height = 4, Margin = new(51, -1, 8, 6) }; bar.ColumnDefinitions.Add(new() { Width = new(used, GridUnitType.Star) }); bar.ColumnDefinitions.Add(new() { Width = new(1 - used, GridUnitType.Star) }); bar.Children.Add(new Border { CornerRadius = new(2) }.Res(Border.BackgroundProperty, "c.line2").At(0, 0, 1, 2)); bar.Children.Add(new Border { CornerRadius = new(2) }.Res(Border.BackgroundProperty, used > 0.8 ? "c.danger" : "c.space")); all.Children.Add(bar); }
             var b = new Border { Child = all, Padding = new(2 + Math.Min(deep, 9) * 13, 0, 6, 0), ToolTip = PaneView.Shown(path) + (space is null ? "" : "\n" + space) + "\nCtrl+click opens it in a new pane", AllowDrop = true, Focusable = false }.Res(Border.CornerRadiusProperty, "r.control"); _links.Add((b, path)); _side.Children.Add(b);
             b.MouseEnter += (_, _) => Mark(); b.MouseLeave += (_, _) => Mark();
             bool down = false; b.MouseLeftButtonDown += (_, _) => down = true; b.MouseLeave += (_, _) => down = false;
@@ -227,8 +229,8 @@ public sealed partial class MainWindow : Window
                 var m = new ContextMenu(); m.Items.Add(Ui.Item("Open in new tab", () => Active.AddTab(Settings.I.SpecFor(path)))); m.Items.Add(Ui.Item("Open in new pane", () => AddPane(path))); if (more) m.Items.Add(Ui.Item(open ? "Close" : "Show the folders inside", () => Expand(key, path, !open)));
                 if (pinned) { m.Items.Add(new Separator()); int i = Settings.I.Pinned.IndexOf(path); m.Items.Add(Ui.Item("Move up", () => { Swap(i, i - 1); }, enabled: i > 0)); m.Items.Add(Ui.Item("Move down", () => { Swap(i, i + 1); }, enabled: i < Settings.I.Pinned.Count - 1)); m.Items.Add(Ui.Item("Unpin", () => Pin(path, false), glyph: "\uE77A")); } else if (path != PathX.ThisPc && !Settings.I.Pinned.Contains(path)) m.Items.Add(Ui.Item("Pin", () => Pin(path, true), glyph: "\uE718")); b.ContextMenu = m;
             }; b.ContextMenu = new ContextMenu();
-            if (!open) return; Branch(path); if (_branches.GetValueOrDefault(path) is not { } kids) { _side.Children.Add(Ui.Text("Reading…", "faint", small: true).M(45 + deep * 13, 3, 0, 4)); return; }
-            if (kids.Count == 0) _side.Children.Add(Ui.Text("No folders inside", "faint", small: true).M(45 + deep * 13, 3, 0, 4)); foreach (var (e, sub) in kids) Place(e.Name, e.Path, "folder", "folder", section: section, deep: deep + 1, more: sub); if (kids.Count == 400) _side.Children.Add(Ui.Text("Only the first 400 are listed", "faint", small: true).M(45 + deep * 13, 3, 0, 4));
+            if (!open) return; Branch(path); if (_branches.GetValueOrDefault(path) is not { } kids) { _side.Children.Add(Ui.Text("Reading…", "faint", small: true).M(51 + deep * 13, 3, 0, 4)); return; }
+            if (kids.Count == 0) _side.Children.Add(Ui.Text("No folders inside", "faint", small: true).M(51 + deep * 13, 3, 0, 4)); foreach (var (e, sub) in kids) Place(e.Name, e.Path, "folder", "folder", section: section, deep: deep + 1, more: sub); if (kids.Count == 400) _side.Children.Add(Ui.Text("Only the first 400 are listed", "faint", small: true).M(51 + deep * 13, 3, 0, 4));
         }
         Head("Pinned"); if (Settings.I.Pinned.Count == 0) _side.Children.Add(Ui.Text("Right-click a folder and choose Pin, or drop one here.", "faint", small: true, wrap: true).M(8, 2, 6, 4)); foreach (var p in Settings.I.Pinned) Place(PathX.Name(p) is { Length: > 0 } n && PathX.Parent(p) != PathX.ThisPc ? n : Tab.DriveName(p), p, "folder", "folder", true, section: "pin");
         Head("This PC"); Place("This PC", PathX.ThisPc, "\uE977", "sec", more: false); foreach (var (n, p, g) in Shell.KnownFolders()) Place(n, p, g, "document", section: "known");
@@ -237,7 +239,7 @@ public sealed partial class MainWindow : Window
         if (wifi.Count == 0) Row("Connect over Wi-Fi…", "\uE701", "faint", () => ShowSettings("Phone"));
         if (Settings.I.Layouts.Count > 0) { Head("Layouts"); foreach (var l in Settings.I.Layouts) { var b = Row(l.Name, "\uE8A9", "sec", () => OpenLayout(l), "Open these panes and folders"); var m = new ContextMenu(); m.Items.Add(Ui.Item("Save the panes open now as this layout", () => { var n = Layout(l.Name); l.Panes = n.Panes; l.Active = n.Active; Settings.I.Save(); Toast($"Saved {l.Name}."); })); m.Items.Add(Ui.Item("Remove", () => { Settings.I.Layouts.Remove(l); Settings.I.Save(); Sidebar(); })); b.ContextMenu = m; } }
         Head("Shelf"); int sc = Settings.I.Shelf.Count; var sb = Row(sc == 0 ? "Drop files here" : Human.Count(sc, "item"), "\uE7B8", sc == 0 ? "faint" : "accent", ShowShelf, "Collect files from different folders, then move them all together"); sb.AllowDrop = true; sb.DragOver += (_, e) => { e.Effects = Clips.Read(e.Data).Length > 0 ? DragDropEffects.Copy | DragDropEffects.Move & e.AllowedEffects : DragDropEffects.None; e.Handled = true; }; sb.Drop += (_, e) => { AddToShelf(Clips.Read(e.Data)); e.Effects = DragDropEffects.None; e.Handled = true; };
-        Mark(); if (at > 0 && _sideBox.Child is ScrollViewer sv) Dispatcher.BeginInvoke(() => sv.ScrollToVerticalOffset(at), DispatcherPriority.Loaded);
+        Mark(); if (at > 0) Dispatcher.BeginInvoke(() => _sideScroll.ScrollToVerticalOffset(at), DispatcherPriority.Loaded);
     }
     private void Swap(int a, int b) { var l = Settings.I.Pinned; (l[a], l[b]) = (l[b], l[a]); Settings.I.Save(); Sidebar(); }
     public void Pin(string p, bool on) { Settings.I.Pinned.RemoveAll(x => PathX.Same(x, p)); if (on) Settings.I.Pinned.Add(p); Settings.I.Save(); Sidebar(); }

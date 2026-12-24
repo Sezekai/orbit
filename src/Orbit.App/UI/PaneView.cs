@@ -1,3 +1,4 @@
+using Orbit.App.Platform;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -25,6 +26,7 @@ public sealed class PaneView : Border
     private readonly Border _marks = new() { Visibility = Visibility.Collapsed, Padding = new(8, 3, 8, 3) }; private readonly Button _close;
     private readonly List<(string path, int order)> _closed = new();
     public int Number { get; set; } = 1;
+    private readonly Button _showBar; public bool BarButton { set => _showBar.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
 
     public PaneView(MainWindow w, PaneSpec spec)
     {
@@ -34,7 +36,7 @@ public sealed class PaneView : Border
 
         var g = new Grid(); for (int i = 0; i < 6; i++) g.RowDefinitions.Add(new() { Height = i == 4 ? new(1, GridUnitType.Star) : GridLength.Auto });
         var hb = new Border { Child = _head }.Res(BackgroundProperty, "c.bars"); _close = Ui.Icon("\uE8BB", () => _w.ClosePane(this), "Close this pane (Ctrl+Shift+W)"); _close.FontSize = 9; _close.Width = 28; _close.Height = 26;
-        _head.Children.Add(_close.Dock(Dock.Right)); var plus = Ui.Icon("\uE710", () => { AddTab(Settings.I.SpecFor(PathX.ThisPc)); }, "New tab (Ctrl+T)"); plus.FontSize = 10; plus.Width = 26; plus.Height = 26;
+        _showBar = Ui.Icon("\uE8A0", () => _w.ToggleSidebar(), "Show the left bar (Ctrl+B)"); _showBar.Width = 30; _showBar.Height = 26; _showBar.Focusable = false; _showBar.Visibility = Visibility.Collapsed; _head.Children.Add(_showBar.M(4, 3, 2, 3).Dock(Dock.Left)); _head.Children.Add(_close.Dock(Dock.Right)); var plus = Ui.Icon("\uE710", () => { AddTab(Settings.I.SpecFor(PathX.ThisPc)); }, "New tab (Ctrl+T)"); plus.FontSize = 10; plus.Width = 26; plus.Height = 26;
         var strip = new ScrollViewer { Content = Ui.Row(_tabs, plus), HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         strip.PreviewMouseWheel += (_, e) => { strip.ScrollToHorizontalOffset(strip.HorizontalOffset - e.Delta / 2.0); e.Handled = true; }; _head.Children.Add(strip);
         g.Children.Add(_top); g.Children.Add(hb.At(1));
@@ -116,8 +118,13 @@ public sealed class PaneView : Border
     {
         var sel = Tab.SelectedEntries(); int n = Tab.Items.Count; long size = sel.Sum(e => Math.Max(0, Tab.SizeOf(e))); if (Tab.Spec.Sizes && Tab.Path != PathX.ThisPc) foreach (var e in sel.Where(e => e.IsDir && Tab.SizeOf(e) < 0).Take(3).Reverse()) Platform.Folders.Ask(e.Path);
         _count.Text = (Tab.Loading ? "Reading… " : "") + (Tab.Filter.Length > 0 ? $"{n:N0} of {Human.Count(Tab.AllCount, "item")}" : Human.Count(n, "item")) + (sel.Count > 0 ? $"   ·   {sel.Count:N0} selected" + (size > 0 ? ", " + Human.Size(size) : "") : "") + (Tab.Spec.Flat ? "   ·   flat view" : "");
+        // one file on its own: everything that resting the mouse on it would say
+        if (sel.Count == 1 && Tab.Path != PathX.ThisPc) { var one = sel[0]; string left = (Tab.Loading ? "Reading… " : "") + (Tab.Filter.Length > 0 ? $"{n:N0} of {Human.Count(Tab.AllCount, "item")}" : Human.Count(n, "item")); _facts = one; void Fill() => _count.Text = left + "   ·   1 selected:   " + Facts.Line(one, Facts.Of(one), size) + (Tab.Spec.Flat ? "   ·   flat view" : ""); Fill(); if (!one.IsDir && Facts.Of(one) is null) More(one, Fill); } else _facts = null;
         _w.SelectionChanged(this);
     }
+    private Entry? _facts;
+    /// <summary>Read only once a file stays selected, so going through a folder with the arrow keys doesn't read every one.</summary>
+    private async void More(Entry e, Action fill) { await Task.Delay(90); if (_facts != e) return; await Facts.Read(e); if (_facts == e) fill(); }
     public void SetFree(string s) => _free.Text = s;
     private void Crumbs()
     {

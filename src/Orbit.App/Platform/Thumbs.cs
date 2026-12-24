@@ -24,10 +24,10 @@ public static class Thumbs
 
     private static readonly HashSet<string> Pictures = new("jpg jpeg jfif png gif bmp webp avif heic heif tif tiff ico svg psd jxl dng cr2 nef arw".Split(' '));
     private static readonly HashSet<string> Videos = new("mp4 m4v mkv webm mov avi wmv flv mpg mpeg 3gp ts m2ts".Split(' '));
-    private static readonly HashSet<string> OwnIcon = new("exe lnk url msi pdf".Split(' '));
+    private static readonly HashSet<string> OwnIcon = new("exe lnk url msi".Split(' '));
     public static bool IsPicture(string ext) => Pictures.Contains(ext);
     public static bool IsVideo(string ext) => Videos.Contains(ext);
-    public static bool Wants(Entry e) => e.IsDir ? Themes.Current.WindowsFolders && PathX.IsLocal(e.Path) && PathX.Parent(e.Path) != PathX.ThisPc : (Pictures.Contains(e.Ext) || Videos.Contains(e.Ext) || OwnIcon.Contains(e.Ext) && PathX.IsLocal(e.Path));
+    public static bool Wants(Entry e, int px = 256) => e.IsDir ? Themes.Current.WindowsFolders && PathX.IsLocal(e.Path) && PathX.Parent(e.Path) != PathX.ThisPc : (Pictures.Contains(e.Ext) || Videos.Contains(e.Ext) || (OwnIcon.Contains(e.Ext) || Papers.Has(e.Ext, Bucket(px))) && PathX.IsLocal(e.Path));
 
     // ---- what's been loaded ----
     /// <summary>One file's picture. Small ones (lists) are kept apart from big ones, so changing the view never waits.</summary>
@@ -101,7 +101,7 @@ public static class Thumbs
             // two are always free for what's on screen, and a transfer goes before files nobody is looking at
             if (worker >= Workers / 2 || Engine.I.Current is { State: JobState.Running }) return null;
             foreach (var w in Wants_.Values.OrderByDescending(w => w.Turn))
-                for (int n = 0; w.RestAt < w.Rest.Count; n++) { if (n > 250) return (null!, 0, true); var e = w.Rest[w.RestAt++]; if (Wants(e) && !Have(e, w.RestSize) && Busy.Add(e.Path)) return (e, w.RestSize, true); }
+                for (int n = 0; w.RestAt < w.Rest.Count; n++) { if (n > 250) return (null!, 0, true); var e = w.Rest[w.RestAt++]; if (Wants(e, w.RestSize) && !Have(e, w.RestSize) && Busy.Add(e.Path)) return (e, w.RestSize, true); }
             return null;
         }
     }
@@ -118,16 +118,21 @@ public static class Thumbs
             {
                 // a phone on a cable can only do so much at once, so a transfer goes first
                 if (PathX.IsUsb(j.e.Path) && Engine.I.Current is { State: JobState.Running }) { busyPhone = true; Thread.Sleep(40); }
-                else img = PathX.IsRemote(j.e.Path) ? FromPhone(j.e, size) : j.e.IsDir ? FolderPicture(j.e.Path, size) : FromWindows(j.e.Path, size, OwnIcon.Contains(j.e.Ext));
+                else img = PathX.IsRemote(j.e.Path) ? FromPhone(j.e, size) : j.e.IsDir ? FolderPicture(j.e.Path, size) : Papers.Has(j.e.Ext, size) ? Papers.Make(j.e.Path, j.e.Ext, size) : FromWindows(j.e.Path, size, OwnIcon.Contains(j.e.Ext));
             }
             catch { }
             if (!busyPhone && !(j.rest && _bytes > Budget * 3 / 4)) Keep(j.e, size, img);
             lock (Gate) Busy.Remove(j.e.Path);
-            if (img is not null) Ready?.Invoke(j.e.Path);
+            if (img is not null || !busyPhone) Ready?.Invoke(j.e.Path);
         }
     }
+    /// <summary>What shape a file's picture has, so a row can be as tall as its tallest one. Kept when the picture itself is dropped.</summary>
+    public readonly record struct Shape(float Wide, float High, int Most);
+    private static readonly ConcurrentDictionary<string, Shape> Shapes = new();
+    public static Shape? ShapeOf(Entry e) => Shapes.TryGetValue($"{e.Path}|{e.Modified.Ticks}|{e.Size}", out var s) ? s : null;
     private static void Keep(Entry e, int size, ImageSource? img)
     {
+        if (Shapes.Count > 300_000) Shapes.Clear(); var sh = new Shape(0, 0, int.MaxValue); if (img is BitmapSource q) { float m = Math.Max(q.PixelWidth, q.PixelHeight); sh = new(q.PixelWidth / m, q.PixelHeight / m, m < size * 0.97 && !e.IsDir ? (int)m : int.MaxValue); } Shapes[$"{e.Path}|{e.Modified.Ticks}|{e.Size}"] = sh;
         long b = img is BitmapSource s ? (long)s.PixelWidth * s.PixelHeight * 4 : 200; string k = Key(e, size <= 64);
         if (Cache.TryGetValue(k, out var old)) Interlocked.Add(ref _bytes, -old.Bytes);
         Cache[k] = new Pic { Image = img, Size = size, None = img is null, Bytes = b, Used = Interlocked.Increment(ref _clock) }; Interlocked.Add(ref _bytes, b);

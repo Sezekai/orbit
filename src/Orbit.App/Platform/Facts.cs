@@ -68,6 +68,14 @@ public static class Facts
         finally { if (i is not null) Marshal.ReleaseComObject(i); }
     }
 
+    /// <summary>The same in one line, for the bar at the bottom. What speaks for itself goes without a label.</summary>
+    public static string Line(Entry e, IEnumerable<(string label, string value)>? more, long size)
+    {
+        var l = new List<string>(); if (e.IsDir) { l.Add("Folder"); if (Folders.Say(e.Path) is { Length: > 0 } s) l.AddRange(s.Split('\n')); else if (size > 0) l.Add(Human.Size(size)); }
+        else { l.Add(Kinds.Type(e)); foreach (var (a, b) in more ?? Array.Empty<(string, string)>()) l.Add(a is "Resolution" or "Length" or "Quality" ? b : a is "Frame rate" ? b.Replace(" per second", " fps") : a is "Pages" ? b + (b == "1" ? " page" : " pages") : a is "Inside" ? b + " inside" : $"{a}: {(b.Length > 50 ? b[..50] + "…" : b)}"); l.Add(Human.Size(Math.Max(0, e.Size))); }
+        if (e.Modified.Year >= 1980) l.Add($"modified {e.Modified:d MMMM yyyy, HH:mm}"); return string.Join("   ·   ", l);
+    }
+
     /// <summary>The lines shown when the mouse rests on something.</summary>
     public static string Say(Entry e, IEnumerable<(string label, string value)>? more, string folder = "")
     {
