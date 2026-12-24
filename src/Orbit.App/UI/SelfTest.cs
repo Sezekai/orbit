@@ -98,7 +98,9 @@ public sealed class SelfTest(MainWindow w)
             v.Pick(a.Tab.Items.FindIndex(e => e.Name == "Moving checklist.docx")); w.QuickLook(a); await Wait(1500); await Shot("preview-document"); w.Over.Escape(); a.SetView(ViewMode.Details); await Wait(700); await Shot("documents-details");
             var th = Themes.Current; bool win = th.WindowsFolders; th.WindowsFolders = false; Themes.Use(th, false); a.SetView(ViewMode.Icons, 160); await Wait(900); await Shot("own-folders"); th.WindowsFolders = win; Themes.Use(th, false);
         }
-        w.ShowKeys(); await Wait(400); await Shot("shortcuts-wide"); w.Over.Escape(); a.Tab.Go(docs); await Until(() => !a.Tab.Loading); a.SetView(ViewMode.Details); await Screen(1440, 900, 1);
+        // the shortcuts as a big window shows them, three beside each other
+        { var k = new System.Windows.Controls.Border { Child = (UIElement)Call(w, "KeysPanel", 3)!, Padding = new(18), Width = 1296 }; k.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "c.popup"); System.Windows.Documents.TextElement.SetForeground(k, (Brush)Application.Current.Resources["c.text"]); k.Measure(new Size(1296, 2000)); k.Arrange(new Rect(k.DesiredSize)); k.UpdateLayout(); var rb = new RenderTargetBitmap(1296, (int)k.DesiredSize.Height, 96, 96, PixelFormats.Pbgra32); rb.Render(k); var pe = new PngBitmapEncoder(); pe.Frames.Add(BitmapFrame.Create(rb)); using var kf = File.Create(Path.Combine(_shots, $"pc-{++_n:00}-shortcuts-wide.png")); pe.Save(kf); }
+        a.Tab.Go(docs); await Until(() => !a.Tab.Loading); a.SetView(ViewMode.Details); await Screen(1440, 900, 1);
     }
     private static T? Find<T>(DependencyObject o) where T : class { for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) { var c = VisualTreeHelper.GetChild(o, i); if (c is T t) return t; if (Find<T>(c) is { } f) return f; } return null; }
 

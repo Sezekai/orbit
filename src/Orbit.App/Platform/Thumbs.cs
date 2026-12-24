@@ -127,12 +127,13 @@ public static class Thumbs
         }
     }
     /// <summary>What shape a file's picture has, so a row can be as tall as its tallest one. Kept when the picture itself is dropped.</summary>
-    public readonly record struct Shape(float Wide, float High, int Most);
+    public readonly record struct Shape(float High, int Most, int From);
     private static readonly ConcurrentDictionary<string, Shape> Shapes = new();
     public static Shape? ShapeOf(Entry e) => Shapes.TryGetValue($"{e.Path}|{e.Modified.Ticks}|{e.Size}", out var s) ? s : null;
     private static void Keep(Entry e, int size, ImageSource? img)
     {
-        if (Shapes.Count > 300_000) Shapes.Clear(); var sh = new Shape(0, 0, int.MaxValue); if (img is BitmapSource q) { float m = Math.Max(q.PixelWidth, q.PixelHeight); sh = new(q.PixelWidth / m, q.PixelHeight / m, m < size * 0.97 && !e.IsDir ? (int)m : int.MaxValue); } Shapes[$"{e.Path}|{e.Modified.Ticks}|{e.Size}"] = sh;
+        if (Shapes.Count > 300_000) Shapes.Clear(); var sh = new Shape(0, int.MaxValue, 0); if (img is BitmapSource q) { float m = Math.Max(q.PixelWidth, q.PixelHeight); sh = new(q.PixelHeight / m, m < size * 0.97 && !e.IsDir ? (int)m : int.MaxValue, size); } // a small copy is a pixel off either way, so the biggest one seen says the shape
+        Shapes.AddOrUpdate($"{e.Path}|{e.Modified.Ticks}|{e.Size}", sh, (_, had) => had.From > sh.From ? had : sh);
         long b = img is BitmapSource s ? (long)s.PixelWidth * s.PixelHeight * 4 : 200; string k = Key(e, size <= 64);
         if (Cache.TryGetValue(k, out var old)) Interlocked.Add(ref _bytes, -old.Bytes);
         Cache[k] = new Pic { Image = img, Size = size, None = img is null, Bytes = b, Used = Interlocked.Increment(ref _clock) }; Interlocked.Add(ref _bytes, b);

@@ -64,13 +64,14 @@ public sealed class PreviewBox : Grid
         Stop(); int n = _n; if (e is null) { Only(null); return; }
         string kind = Kinds.Kind(e); _mark.Of = e; _note.Text = ""; bool video = kind == "video", pic = Shows(e); if (!pic && !video) { Only(_none); bool text = !e.IsDir && Texts.Contains(e.Ext) && e.Size > 0; Sized?.Invoke(text ? 700 : 420, text ? 460 : 220); }
         // the thumbnail stands in until the real picture is read; without one, the picture before stays until then
-        (Task<Ready> task, long turn) had = default; bool ready = pic && _ready.TryGetValue(Key(e, max), out had) && had.task.IsCompletedSuccessfully && had.task.Result.Pic is not null; if (pic || video) { var small = ready ? null : Thumbs.Peek(e, 512, out _); if (small is not null) { double k = 1600 / Math.Max(small.Width, small.Height); if (!video && small.Width >= 90 && Thumbs.ShapeOf(e) is { Most: int.MaxValue }) Sized?.Invoke(small.Width * k, small.Height * k); Picture(e.Path, small); } else if (!ready && _shown is null) Only(_none); }
+        (Task<Ready> task, long turn) had = default; bool ready = pic && _ready.TryGetValue(Key(e, max), out had) && had.task.IsCompletedSuccessfully && had.task.Result.Pic is not null; if (pic || video) { var small = ready ? null : Thumbs.Peek(e, 512, out _); if (small is not null) { double k = 1600 / Math.Max(small.Width, small.Height); if (kind != "picture" && !video && small.Width >= 90 && Thumbs.ShapeOf(e) is { Most: int.MaxValue }) Sized?.Invoke(small.Width * k, small.Height * k); Picture(e.Path, small); } else if (!ready && _shown is null) Only(_none); }
         try
         {
             if (pic)
             {
                 if (PathX.IsUsb(e.Path) && Engine.I.Busy) { Only(_none); _note.Text = "The phone is busy with a transfer."; return; }
                 if (kind == "picture" && e.Size > 150 << 20) { Only(_none); _note.Text = "This picture is too big to preview."; return; }
+                if (!ready && kind == "picture" && PathX.IsLocal(e.Path)) { var (pw, ph) = await Task.Run(() => Dims(e.Path)); if (n != _n) return; if (pw > 0) Say(pw, ph); }
                 if (!ready) { await Task.Delay(45); if (n != _n) return; } // holding an arrow key goes past files without reading each one
                 var b = ready ? had.task!.Result : await Read(e, max); if (n != _n) return;
                 if (b.Pic is null) { Only(_none); Sized?.Invoke(420, 220); if (kind == "picture") _note.Text = "This picture can't be shown. It may be damaged, or Windows may not know the format."; return; }

@@ -88,7 +88,7 @@ public sealed partial class MainWindow
                 var (name, keys) = AllKeys[i]; if (i != layout[c][0]) col.Children.Add(new Border { Height = 1, Margin = new(0, 16, 0, 12) }.Res(BackgroundProperty, "c.line2")); var h = Ui.Text(name, bold: true); h.FontSize = Themes.Current.TextSize + 3; col.Children.Add(h.M(8, 0, 0, 8)); int n = 0;
                 foreach (var (k, what) in keys)
                 {
-                    var row = new Grid { MinHeight = 30 }; if (n++ % 2 == 0) row.Children.Add(new Border { Opacity = 0.42 }.Res(BackgroundProperty, "c.button").Res(Border.CornerRadiusProperty, "r.control"));
+                    var row = new Grid { MinHeight = 30 }; if (n++ % 2 == 0) row.Children.Add(new Border { Opacity = 0.8 }.Res(BackgroundProperty, "c.button").Res(Border.CornerRadiusProperty, "r.control"));
                     var cap = new Border { Child = new TextBlock { Text = k, FontFamily = Themes.Mono, FontSize = 11, Margin = new(6, 2, 6, 2) }, BorderThickness = new(1), CornerRadius = new(3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center }.Res(BackgroundProperty, "c.button").Res(BorderBrushProperty, "c.line2");
                     var d = new DockPanel { Margin = new(8, 4, 8, 4) }; d.Children.Add(new Grid { Width = 170 }.With(cap).Dock(Dock.Left)); d.Children.Add(Ui.Text(what, "sec", small: true, wrap: true)); row.Children.Add(d); col.Children.Add(row);
                 }
