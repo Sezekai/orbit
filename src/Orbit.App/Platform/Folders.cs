@@ -21,6 +21,7 @@ public static class Folders
     public static event Action<object>? AllIn;
 
     public static Fact? Of(string path) => Known.GetValueOrDefault(path);
+    public static bool IsEmpty(string path) { try { return !new System.IO.Enumeration.FileSystemEnumerable<bool>(path, (ref System.IO.Enumeration.FileSystemEntry e) => true, new EnumerationOptions { AttributesToSkip = FileAttributes.Hidden | FileAttributes.System }).Any(); } catch { return false; } }
     public static bool Can(string path) => path != PathX.ThisPc && !PathX.IsUsb(path);
 
     private sealed class Want { public string[] Seen = Array.Empty<string>(), All = Array.Empty<string>(); public bool Sizes, Told; public long Turn; public int CountAt, SizeAt; public void Again() { CountAt = SizeAt = 0; Told = false; } }

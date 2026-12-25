@@ -5,6 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.pdf.PdfRenderer
 import android.media.MediaScannerConnection
 import android.media.ThumbnailUtils
 import android.net.Uri
@@ -12,6 +15,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.Settings
@@ -25,8 +29,10 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.zip.ZipFile
 
 /** The Android parts: storage access, thumbnails, fingerprints, opening files, updates, and staying connected. */
 class MainActivity : FlutterActivity() {
@@ -75,11 +81,43 @@ class MainActivity : FlutterActivity() {
 
     private fun mime(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
 
+    /** Android's own thumbnails use the tiny picture cameras store inside a photo, whatever size is asked for, so photos are read here. */
+    private fun picture(from: ImageDecoder.Source, size: Int): Bitmap = ImageDecoder.decodeBitmap(from) { d, info, _ ->
+        val k = size.toFloat() / maxOf(info.size.width, info.size.height)
+        if (k < 1) d.setTargetSize(maxOf(1, Math.round(info.size.width * k)), maxOf(1, Math.round(info.size.height * k)))
+        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }
+
+    private val pages = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+    private fun ext(n: String) = n.substringAfterLast('.', "").lowercase()
+    /** Page 2 before page 10. */
+    private fun natural(n: String) = Regex("\\d+").replace(n.lowercase()) { it.value.padStart(12, '0') }
+    private fun inside(f: File, size: Int): Bitmap? = ZipFile(f).use { z ->
+        val all = z.entries().asSequence().filter { !it.isDirectory && ext(it.name) in pages && !it.name.contains("__MACOSX") && !it.name.substringAfterLast('/').startsWith('.') && it.size < 80L shl 20 }.toList()
+        val first = if (ext(f.name) != "epub") all.minByOrNull { natural(it.name) } else {
+            // the book's own list of files says which picture is the cover
+            val opf = z.entries().asSequence().firstOrNull { ext(it.name) == "opf" && it.size < 4L shl 20 }
+            val text = opf?.let { z.getInputStream(it).bufferedReader().readText() } ?: ""
+            val items = Regex("<(?:\\w+:)?item\\b[^>]*>").findAll(text).map { it.value }.toList()
+            fun attr(s: String, k: String) = Regex("\\b$k\\s*=\\s*[\"']([^\"']*)").find(s)?.groupValues?.get(1)
+            val id = Regex("<(?:\\w+:)?meta\\b[^>]*>").findAll(text).map { it.value }.firstOrNull { attr(it, "name") == "cover" }?.let { attr(it, "content") }
+            val href = (items.firstOrNull { attr(it, "properties")?.contains("cover-image") == true } ?: items.firstOrNull { id != null && attr(it, "id") == id })?.let { attr(it, "href") }?.let { Uri.decode(it) }?.substringAfterLast("../")
+            all.firstOrNull { href != null && (it.name == href || it.name.endsWith("/$href")) } ?: all.firstOrNull { it.name.contains("cover", true) } ?: all.maxByOrNull { it.size }
+        }
+        first?.let { picture(ImageDecoder.createSource(ByteBuffer.wrap(z.getInputStream(it).readBytes())), size) }
+    }
+    private fun page(f: File, size: Int): Bitmap = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { r -> r.openPage(0).use { p ->
+        val k = size.toFloat() / maxOf(p.width, p.height)
+        Bitmap.createBitmap(maxOf(1, Math.round(p.width * k)), maxOf(1, Math.round(p.height * k)), Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.WHITE); p.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); it.setHasAlpha(false) }
+    } } }
+
     private fun thumb(f: File, size: Int): ByteArray? {
         val kind = mime(f)
         val b: Bitmap? = if (Build.VERSION.SDK_INT >= 29) {
             when {
-                kind.startsWith("image/") -> ThumbnailUtils.createImageThumbnail(f, Size(size, size), null)
+                ext(f.name) == "pdf" -> page(f, size)
+                ext(f.name) in setOf("cbz", "cbr", "epub") -> inside(f, size)
+                kind.startsWith("image/") -> try { picture(ImageDecoder.createSource(f), size) } catch (e: Exception) { ThumbnailUtils.createImageThumbnail(f, Size(size, size), null) }
                 kind.startsWith("video/") -> ThumbnailUtils.createVideoThumbnail(f, Size(size, size), null)
                 else -> null
             }
@@ -91,7 +129,7 @@ class MainActivity : FlutterActivity() {
         } else @Suppress("DEPRECATION") ThumbnailUtils.createVideoThumbnail(f.path, MediaStore.Images.Thumbnails.MINI_KIND)
         b ?: return null
         val out = ByteArrayOutputStream()
-        b.compress(if (b.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 84, out)
+        b.compress(if (b.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 90, out)
         b.recycle()
         return out.toByteArray()
     }

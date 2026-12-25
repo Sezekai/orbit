@@ -10,6 +10,7 @@ import 'files_page.dart';
 import 'look.dart';
 import 'pair_page.dart';
 import 'panes.dart';
+import 'thumb.dart';
 
 void openPairing(BuildContext x) => Navigator.push(x, MaterialPageRoute<void>(builder: (_) => const PairPage()));
 
@@ -56,13 +57,13 @@ class _PlacesListState extends State<PlacesList> {
 
   Widget _t(IconData i, String name, String path, {String? sub, double? used, VoidCallback? unpin, Color? k}) => ListTile(
     dense: true,
-    leading: Icon(i, color: k ?? c('document')),
+    leading: i == Icons.folder ? SizedBox(width: 24, height: 24, child: FileIcon(Entry(path, name, true, -1, DateTime(1970), full: false))) : Icon(i, color: k ?? c('document')),
     title: Text(name, style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
     subtitle: sub == null
         ? null
         : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(sub, style: sec(12), overflow: TextOverflow.ellipsis),
-            if (used != null) Padding(padding: const EdgeInsets.only(top: 4), child: ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(value: used, minHeight: 3, backgroundColor: c('line'), color: used > .92 ? c('warn') : c('sec')))),
+            if (used != null) FullBar(used),
           ]),
     trailing: unpin == null || widget.sending ? null : IconButton(tooltip: 'Unpin', icon: const Icon(Icons.push_pin, size: 18), onPressed: unpin),
     onTap: () => widget.pick(path),
@@ -73,7 +74,7 @@ class _PlacesListState extends State<PlacesList> {
     final p = _p, me = Store.I.me;
     return ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 16), children: [
       if (widget.sending && Panes.I.list.length > 1) ...[
-        head('Open panes'),
+        head('Open tabs'),
         for (final x in Panes.I.list)
           if (x != Panes.I.now && x.path != P.pc) _t(x.mine ? Icons.smartphone : Icons.computer, x.title, x.path, sub: x.mine ? 'This phone${P.rest(x.path).isEmpty ? '' : '/${P.rest(x.path)}'}' : x.path, k: c('accent')),
       ],
@@ -94,7 +95,7 @@ class _PlacesListState extends State<PlacesList> {
         const Padding(padding: EdgeInsets.all(20), child: LinearProgressIndicator())
       else ...[
         if (!widget.sending) _t(Icons.computer, 'This PC', P.pc),
-        for (final d in p.drives) _t(Icons.storage, d.name, d.path, sub: '${human(d.free ?? 0)} free of ${human(d.total ?? 0)}', used: (d.total ?? 0) == 0 ? null : 1 - d.free! / d.total!),
+        for (final d in p.drives) _t(Icons.storage, d.name, d.path, sub: '${(d.total ?? 0) == 0 ? '' : '${(100 - 100 * d.free! / d.total!).round()}% full  ·  '}${human(d.free ?? 0)} free of ${human(d.total ?? 0)}', used: (d.total ?? 0) == 0 ? null : 1 - d.free! / d.total!),
         for (final f in p.folders) _t(switch (f.name) { 'Desktop' => Icons.desktop_windows_outlined, 'Downloads' => Icons.download_outlined, 'Pictures' => Icons.image_outlined, 'Videos' => Icons.movie_outlined, 'Music' => Icons.music_note, _ => Icons.description_outlined }, f.name, f.path),
         for (final f in p.phones) _t(Icons.usb, f.name, f.path),
       ],
@@ -177,7 +178,7 @@ void showMore(BuildContext x, Pane p) {
         say('On the shelf: ${Panes.I.shelf.length}.', action: 'Open', go: () => showShelf(x));
       }, sub: 'Collect from several folders, then move them all at once'),
       if (one != null && one.isDir) t(Icons.push_pin_outlined, 'Pin', () => _pin(one.path, true).then((_) => p.select({}))),
-      if (one != null && one.isDir) t(Icons.add_box_outlined, 'Open in a new pane', () {
+      if (one != null && one.isDir) t(Icons.add_box_outlined, 'Open in a new tab', () {
         p.select({});
         Panes.I.add(one.path);
       }),
@@ -255,7 +256,7 @@ void showView(BuildContext x, Pane p) => sheet<void>(x, (y) => ListenableBuilder
         Panes.I.save();
       }),
     ),
-    if (p.grid) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [Text('Size', style: sec(14)), Expanded(child: Slider(min: 80, max: 260, value: Store.I.get('tile', 130.0).clamp(80.0, 260.0), onChanged: (v) {
+    if (p.grid) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [Text('Size', style: sec(14)), Expanded(child: Slider(min: 60, max: 260, value: Store.I.get('tile', 130.0).clamp(60.0, 260.0), onChanged: (v) {
       Store.I.set('tile', v);
       p.changed();
     }))])),
@@ -286,16 +287,16 @@ void showView(BuildContext x, Pane p) => sheet<void>(x, (y) => ListenableBuilder
     }),
     const Divider(),
     if (p.path != P.pc) act(Icons.create_new_folder_outlined, 'New folder', () => newFolder(x, p)),
-    if (Panes.I.list.length > 1) act(Icons.compare_arrows, 'Compare with the next pane', Panes.I.compare),
+    if (Panes.I.list.length > 1) act(Icons.compare_arrows, 'Compare with the next tab', Panes.I.compare),
     act(Icons.inventory_2_outlined, 'Open the shelf', () => showShelf(x)),
-    act(Icons.home_outlined, 'Set these panes as the home screen', () {
+    act(Icons.home_outlined, 'Set these tabs as the home screen', () {
       Store.I.set('home', Panes.I.list.map((e) => e.toJson()).toList());
-      say('Orbit will always open with these panes.');
+      say('Orbit will always open with these tabs.');
     }),
     if (Store.I.prefs['home'] != null) act(Icons.home_work_outlined, 'Forget the home screen', () {
       Store.I.prefs.remove('home');
       Store.I.save();
-      say('Orbit will open with the panes you had last.');
+      say('Orbit will open with the PC and this phone.');
     }),
   ]);
 }));

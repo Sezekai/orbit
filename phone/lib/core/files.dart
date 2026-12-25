@@ -39,10 +39,10 @@ class PhoneFiles {
     return parts.isEmpty ? Native.root : '${Native.root}/${parts.join('/')}';
   }
 
-  static Entry _entry(String path, String name, FileStat s) => Entry(path, name, s.type == FileSystemEntityType.directory, s.type == FileSystemEntityType.directory ? -1 : s.size, s.modified, hidden: name.startsWith('.'));
+  static Entry _entry(String path, String name, FileStat s, [bool full = true]) => Entry(path, name, s.type == FileSystemEntityType.directory, s.type == FileSystemEntityType.directory ? -1 : s.size, s.modified, hidden: name.startsWith('.'), full: full);
 
   static Future<List<Entry>> list(String rel, {String? base, bool flat = false}) async {
-    final out = <Entry>[], todo = [rel];
+    final out = <Entry>[], todo = [rel], clock = Stopwatch()..start();
     while (todo.isNotEmpty) {
       final f = todo.removeLast();
       try {
@@ -54,8 +54,12 @@ class PhoneFiles {
             if (!name.startsWith('.')) todo.add(r);
             continue;
           }
-          wait.add(e.stat().then((s) {
-            if (s.type != FileSystemEntityType.notFound) out.add(_entry('${base ?? Store.I.me}/$r', name, s));
+          wait.add(e.stat().then((s) async {
+            if (s.type == FileSystemEntityType.notFound) return;
+            // empty folders are drawn without paper; in a huge folder, looking into each one stops after a moment
+            var full = true;
+            if (s.type == FileSystemEntityType.directory && clock.elapsedMilliseconds < 400) full = !await Directory(e.path).list(followLinks: false).isEmpty.catchError((_) => false);
+            out.add(_entry('${base ?? Store.I.me}/$r', name, s, full));
           }));
           if (wait.length > 200) {
             await Future.wait(wait);

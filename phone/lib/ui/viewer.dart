@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -19,7 +20,7 @@ bool _shows(Entry e) => showable.contains(e.ext) || e.kind == 'video' || e.kind 
 Future<void> openFile(BuildContext context, Pane p, Entry e) async {
   if (_shows(e)) {
     final all = p.items.where(_shows).toList();
-    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Viewer(all, all.indexOf(e))));
+    await Navigator.push(context, PageRouteBuilder<void>(opaque: false, transitionDuration: const Duration(milliseconds: 180), reverseTransitionDuration: const Duration(milliseconds: 160), pageBuilder: (_, _, _) => Viewer(all, all.indexOf(e)), transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child)));
     return;
   }
   if (onThisPhone(e.path)) {
@@ -40,23 +41,39 @@ class Viewer extends StatefulWidget {
   State<Viewer> createState() => _ViewerState();
 }
 
-class _ViewerState extends State<Viewer> {
+class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
   late final _c = PageController(initialPage: widget.start);
   late int _i = widget.start;
   bool _bars = true, _zoomed = false;
+
+  // ---- swiping down closes it ----
+  late final _slide = AnimationController.unbounded(vsync: this)..addListener(() => setState(() {}));
+  bool _held = false;
+  void _let(DragEndDetails d) {
+    _held = false;
+    final high = context.size!.height;
+    if (_slide.value > high * .14 || _slide.value > 12 && (d.primaryVelocity ?? 0) > 600) {
+      _slide.animateTo(high, duration: const Duration(milliseconds: 170), curve: Curves.easeOut);
+      Navigator.pop(context);
+    } else {
+      _slide.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic);
+    }
+  }
+
   @override
   void dispose() {
+    _slide.dispose();
     _c.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final e = widget.files[_i];
+    final e = widget.files[_i], down = _slide.value, gone = (down / (MediaQuery.sizeOf(context).height * .6)).clamp(0.0, 1.0);
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: Colors.black.withValues(alpha: 1 - gone),
       extendBodyBehindAppBar: true,
-      appBar: !_bars
+      appBar: !_bars || down > 0
           ? null
           : AppBar(
               backgroundColor: const Color(0x99000000),
@@ -67,7 +84,16 @@ class _ViewerState extends State<Viewer> {
                 if (!P.remote(e.path)) IconButton(tooltip: 'Open on the PC', icon: const Icon(Icons.computer), onPressed: () => tryIt(() => Conn.I.api!.openOnPc(e.path))),
               ],
             ),
-      body: PageView.builder(
+      body: RawGestureDetector(
+        gestures: {
+          if (!_zoomed && !texts.contains(e.ext))
+            _OneFinger: GestureRecognizerFactoryWithHandlers<_OneFinger>(_OneFinger.new, (g) => g
+              ..onStart = ((_) => _held = true)
+              ..onUpdate = ((d) => _held ? _slide.value = (_slide.value + d.delta.dy).clamp(0, double.infinity) : null)
+              ..onEnd = _let
+              ..onCancel = (() => _held ? _let(DragEndDetails(primaryVelocity: 0)) : null)),
+        },
+        child: Transform.translate(offset: Offset(0, down), child: Transform.scale(scale: 1 - gone * .25, child: PageView.builder(
         controller: _c,
         physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
         itemCount: widget.files.length,
@@ -78,8 +104,26 @@ class _ViewerState extends State<Viewer> {
           if (texts.contains(f.ext)) return _TextFile(f, key: ValueKey(f.path));
           return _Picture(f, key: ValueKey(f.path), tap: () => setState(() => _bars = !_bars), zoom: (z) => z == _zoomed ? null : setState(() => _zoomed = z));
         },
+      ))),
       ),
     );
+  }
+}
+
+/// A drag downwards with one finger. A second finger means zooming, so it steps aside.
+class _OneFinger extends VerticalDragGestureRecognizer {
+  int? _first;
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (_first != null) return resolve(GestureDisposition.rejected);
+    _first = event.pointer;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _first = null;
+    super.didStopTrackingLastPointer(pointer);
   }
 }
 

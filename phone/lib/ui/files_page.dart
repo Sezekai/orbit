@@ -6,10 +6,12 @@ import '../core/store.dart';
 import 'look.dart';
 import 'panes.dart';
 import 'sheets.dart';
+import 'tabs_page.dart';
 import 'thumb.dart';
+import 'tiles.dart';
 import 'viewer.dart';
 
-/// The panes: one at a time with swiping, or two side by side when there's room (the foldable opened).
+/// The tabs: one at a time with swiping, or two side by side when there's room (the foldable opened).
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key});
   @override
@@ -77,37 +79,50 @@ class _FilesPageState extends State<FilesPage> {
     ]);
   }));
 
+  /// The open tab with its name, the others as icons, as many as fit. The rest are one tap away in the list of tabs, so nothing here scrolls.
   Widget _tabs(BuildContext context) => Container(
     color: c('bar'),
     height: 48,
     child: Row(children: [
       IconButton(tooltip: 'Places', icon: const Icon(Icons.menu), onPressed: () => showPlaces(context)),
       Expanded(
-        child: ListView(scrollDirection: Axis.horizontal, children: [
-          for (final (i, p) in Panes.I.list.indexed)
-            ListenableBuilder(
-              listenable: p,
-              builder: (_, _) => InkWell(
-                onTap: () => Panes.I.show(i),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 190),
-                  padding: const EdgeInsets.only(left: 12),
-                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: i == Panes.I.active ? c('accent') : Colors.transparent, width: 2))),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(p.mine ? Icons.smartphone : Icons.computer, size: 16, color: c('sec')),
-                    const SizedBox(width: 6),
-                    Flexible(child: Text(p.title, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: i == Panes.I.active ? FontWeight.w600 : FontWeight.w400))),
-                    if (Panes.I.list.length > 1 && i == Panes.I.active) IconButton(tooltip: 'Close this pane', icon: const Icon(Icons.close, size: 16), onPressed: () => Panes.I.close(p)) else const SizedBox(width: 12),
-                  ]),
-                ),
-              ),
-            ),
-        ]),
+        child: LayoutBuilder(builder: (context, box) {
+          final n = Panes.I.list.length, a = Panes.I.active.clamp(0, n - 1), others = ((box.maxWidth - 116) / 44).floor().clamp(0, n - 1);
+          final from = (a - others ~/ 2).clamp(0, n - 1 - others);
+          return Row(children: [for (var i = from; i <= from + others; i++) _tab(i, i == a)]);
+        }),
       ),
-      IconButton(tooltip: 'Add a pane', icon: const Icon(Icons.add), onPressed: Panes.I.add),
+      IconButton(
+        tooltip: 'View tabs',
+        icon: Container(width: 21, height: 21, alignment: Alignment.center, decoration: BoxDecoration(borderRadius: BorderRadius.circular(5), border: Border.all(color: c('text'), width: 1.8)), child: Text('${Panes.I.list.length}', textScaler: TextScaler.noScaling, style: const TextStyle(fontSize: 11, height: 1, fontWeight: FontWeight.w700))),
+        onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const TabsPage())),
+      ),
       IconButton(tooltip: 'View and more', icon: const Icon(Icons.tune), onPressed: () => showView(context, Panes.I.now)),
     ]),
   );
+
+  Widget _tab(int i, bool on) {
+    final p = Panes.I.list[i];
+    final body = ListenableBuilder(
+      listenable: p,
+      builder: (_, _) => Tooltip(
+        message: p.title,
+        child: InkWell(
+          onTap: () => Panes.I.show(i),
+          child: Container(
+            height: 48,
+            width: on ? null : 44,
+            padding: on ? const EdgeInsets.symmetric(horizontal: 12) : null,
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: on ? c('accent') : Colors.transparent, width: 2))),
+            child: on
+                ? Row(children: [Icon(p.mine ? Icons.smartphone : Icons.computer, size: 18, color: c('text')), const SizedBox(width: 8), Expanded(child: Text(p.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))])
+                : Icon(p.mine ? Icons.smartphone : Icons.computer, size: 18, color: c('sec')),
+          ),
+        ),
+      ),
+    );
+    return on ? Expanded(child: body) : body;
+  }
 }
 
 /// What to do with the selected files, or with the ones that were cut or copied. It sits with the menu at the bottom, so messages never cover it.
@@ -273,21 +288,13 @@ class _PaneBodyState extends State<PaneBody> with AutomaticKeepAliveClientMixin 
   Widget _list(BuildContext context) {
     if (p.problem != null) return _trouble(context);
     if (!p.loading && p.items.isEmpty) return Center(child: Text(p.filter.isNotEmpty ? 'Nothing matches "${p.filter}".' : 'This folder is empty.', style: sec(14)));
-    final body = p.grid && p.path != P.pc
-        ? GridView.builder(
-            key: PageStorageKey('g${p.path}'),
-            padding: const EdgeInsets.all(8),
-            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: Store.I.get('tile', 130.0), mainAxisExtent: Store.I.get('tile', 130.0) + 38, crossAxisSpacing: 6, mainAxisSpacing: 6),
-            itemCount: p.items.length,
-            itemBuilder: (_, i) => _tile(p.items[i]),
-          )
-        : ListView.builder(key: PageStorageKey('l${p.path}'), itemCount: p.items.length, itemExtent: 58, itemBuilder: (_, i) => _row(p.items[i]));
-    return RefreshIndicator(onRefresh: p.load, child: Scrollbar(interactive: true, thickness: 6, child: body));
+    if (p.grid && p.path != P.pc) return Tiles(p, key: ValueKey(p.path), open: _tap, mark: _mark);
+    return RefreshIndicator(onRefresh: p.load, child: Scrollbar(interactive: true, thickness: 6, child: ListView.builder(key: PageStorageKey('l${p.path}'), itemCount: p.items.length, itemExtent: 60, itemBuilder: (_, i) => _row(p.items[i]))));
   }
 
   Widget _row(Entry e) {
     final on = p.selected.contains(e.path), cut = Panes.I.cut && Panes.I.clip.contains(e.path);
-    final info = [if (p.path == P.pc && e.size > 0) '${human(e.size)} free' else if (!e.isDir) human(e.size), if (e.dated) when(e.modified), if (p.flat) P.name(P.parent(e.path) ?? '')].where((s) => s.isNotEmpty).join('  ·  ');
+    final info = [if (p.path == P.pc) e.total > 0 ? '${(100 - 100 * e.size / e.total).round()}% full  ·  ${human(e.size)} free' : '' else if (!e.isDir) human(e.size), if (e.dated) when(e.modified), if (p.flat) P.name(P.parent(e.path) ?? '')].where((s) => s.isNotEmpty).join('  ·  ');
     return Material(
       color: on ? c('select') : Colors.transparent,
       child: InkWell(
@@ -301,38 +308,11 @@ class _PaneBodyState extends State<PaneBody> with AutomaticKeepAliveClientMixin 
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: GestureDetector(
                 onTap: p.path == P.pc ? null : () => p.toggle(e),
-                child: SizedBox(width: 42, height: 42, child: on ? DecoratedBox(decoration: BoxDecoration(color: c('accent'), borderRadius: BorderRadius.circular(6)), child: Icon(Icons.check, color: c('onaccent'))) : ClipRRect(borderRadius: BorderRadius.circular(5), child: p.path == P.pc ? Icon(e.path.startsWith('usb') || e.path.startsWith('wifi') ? Icons.smartphone : Icons.storage, color: c('document')) : FileThumb(e, size: 42))),
+                child: SizedBox(width: 42, height: 42, child: on ? DecoratedBox(decoration: BoxDecoration(color: c('accent'), borderRadius: BorderRadius.circular(6)), child: Icon(Icons.check, color: c('onaccent'))) : p.path == P.pc ? Icon(placeIcon(e), color: c('document')) : FileThumb(e, size: 42)),
               ),
             ),
-            Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15)), if (info.isNotEmpty) Text(info, maxLines: 1, overflow: TextOverflow.ellipsis, style: sec(12.5))])),
+            Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [Text(e.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.2)), if (info.isNotEmpty) Text(info, maxLines: 1, overflow: TextOverflow.ellipsis, style: sec(12)), if (e.total > 0) FullBar(1 - e.size / e.total)])),
             const SizedBox(width: 12),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  Widget _tile(Entry e) {
-    final on = p.selected.contains(e.path), m = p.marks?[e.path];
-    return Material(
-      color: on ? c('select') : Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _tap(e),
-        onLongPress: () => p.toggle(e),
-        child: Padding(
-          padding: const EdgeInsets.all(5),
-          child: Column(children: [
-            Expanded(
-              child: Stack(fit: StackFit.expand, children: [
-                ClipRRect(borderRadius: BorderRadius.circular(5), child: FileThumb(e, size: 110)),
-                if (on) Align(alignment: Alignment.topRight, child: Padding(padding: const EdgeInsets.all(4), child: CircleAvatar(radius: 11, backgroundColor: c('accent'), child: Icon(Icons.check, size: 15, color: c('onaccent'))))),
-                if (m != null) Align(alignment: Alignment.bottomCenter, child: Container(height: 3, color: _mark(m))),
-              ]),
-            ),
-            const SizedBox(height: 4),
-            SizedBox(height: 18, child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5))),
           ]),
         ),
       ),
@@ -373,6 +353,14 @@ class _PaneBodyState extends State<PaneBody> with AutomaticKeepAliveClientMixin 
       ]),
     );
   }
+}
+
+/// How full a drive is, in the PC's colours: green, and red once less than a fifth is free.
+class FullBar extends StatelessWidget {
+  const FullBar(this.used, {super.key});
+  final double used;
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(top: 4), child: ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(value: used, minHeight: 4, backgroundColor: c('line'), color: used > .8 ? const Color(0xffd13438) : const Color(0xff2fb457))));
 }
 
 /// Moves or copies, and says so.

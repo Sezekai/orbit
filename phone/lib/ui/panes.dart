@@ -7,7 +7,7 @@ import '../core/files.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 
-/// One open folder, on the phone or the PC.
+/// One tab: an open folder, on the phone or the PC.
 class Pane extends ChangeNotifier {
   Pane(this.path, {this.grid = false, this.sort = 'name', this.desc = false, this.flat = false});
   factory Pane.fromJson(Map m) => Pane(m['path'] as String, grid: m['grid'] == true, sort: m['sort'] as String? ?? 'name', desc: m['desc'] == true, flat: m['flat'] == true);
@@ -49,10 +49,15 @@ class Pane extends ChangeNotifier {
       } else {
         final a = Conn.I.api;
         if (a == null) throw Problem('Pair this phone with your PC first.');
-        final l = await a.list(p, flat && p != P.pc);
-        got = l.items;
-        space = l.free;
-        nm = l.name;
+        if (p == P.pc) {
+          final l = await a.places();
+          got = [for (final d in [...l.drives, ...l.phones]) Entry(d.path, d.name, true, d.free ?? -1, DateTime(1970), total: d.total ?? 0)];
+        } else {
+          final l = await a.list(p, flat);
+          got = l.items;
+          space = l.free;
+          nm = l.name;
+        }
       }
       if (n != _n) return;
       _all = got;
@@ -145,10 +150,32 @@ class Panes extends ChangeNotifier {
   Pane get now => list[active.clamp(0, list.length - 1)];
 
   void load() {
-    final s = (Store.I.prefs['home'] ?? Store.I.prefs['panes']) as List?;
-    list = (s ?? []).map((e) => Pane.fromJson(e as Map)).toList();
-    if (list.isEmpty) list = [Pane(Store.I.me)];
-    if (active >= list.length) active = 0;
+    List<Pane> read(String k) => ((Store.I.prefs[k] as List?) ?? []).map((e) => Pane.fromJson(e as Map)).toList();
+    final was = read('panes'), away = DateTime.now().millisecondsSinceEpoch - Store.I.get('left', 0);
+    active = 0;
+    list = read('home');
+    if (list.isEmpty && away >= 0 && away < _soon.inMilliseconds) {
+      list = was;
+      active = Store.I.get('active', 0);
+    }
+    if (list.isEmpty) {
+      Pane fresh(String path, bool mine) {
+        final o = was.where((p) => p.mine == mine).firstOrNull;
+        return Pane(path, grid: o?.grid ?? false, sort: o?.sort ?? 'name', desc: o?.desc ?? false);
+      }
+
+      list = [if (Store.I.link != null) fresh(P.pc, false), fresh(Store.I.me, true)];
+    }
+    if (active < 0 || active >= list.length) active = 0;
+  }
+
+  /// Android closes apps in the background when it needs the memory. Coming back this soon finds the tabs as they were;
+  /// after that, Orbit opens with the PC in one tab and the phone in the other.
+  static const _soon = Duration(minutes: 30);
+  void leaving() {
+    Store.I.prefs['active'] = active;
+    Store.I.prefs['left'] = DateTime.now().millisecondsSinceEpoch;
+    save();
   }
 
   void start() {
@@ -175,10 +202,10 @@ class Panes extends ChangeNotifier {
   }
 
   void save() => Store.I.set('panes', list.map((p) => p.toJson()).toList());
-  void add([String? path]) {
+  void add([String? path, int? at]) {
     final n = Pane(path ?? (now.mine && Store.I.link != null ? P.pc : now.path), grid: now.grid, sort: now.sort, desc: now.desc);
-    list.insert(active + 1, n);
-    active++;
+    active = at ?? active + 1;
+    list.insert(active, n);
     unawaited(n.load());
     save();
     notifyListeners();
@@ -186,8 +213,10 @@ class Panes extends ChangeNotifier {
 
   void close(Pane p) {
     if (list.length == 1) return;
-    list.remove(p);
-    if (active >= list.length) active = list.length - 1;
+    final i = list.indexOf(p);
+    if (i < 0) return;
+    list.removeAt(i);
+    if (i < active || active >= list.length) active--;
     save();
     notifyListeners();
   }

@@ -20,9 +20,7 @@ class Demo implements Api, PretendsPhone, HttpApiLike {
   @override
   Future<Listing> list(String path, bool flat) async {
     final phone = Store.I.mine(path);
-    if (path == P.pc) {
-      return Listing(path, 'This PC', [Entry(r'C:\', 'Windows (C:)', true, 120 << 30, DateTime(1970)), Entry(r'E:\', 'Art (E:)', true, 812 << 30, DateTime(1970)), Entry('usb://honor', 'Magic V3 (cable)', true, -1, DateTime(1970))]);
-    }
+    if (path == P.pc) throw Exception("This PC isn't a folder"); // as it is on Windows
     if (path.endsWith('Empty')) return Listing(path, '', []);
     if (path.endsWith('Gone')) throw Exception('gone');
     return Listing(path, P.name(path), [
@@ -30,6 +28,10 @@ class Demo implements Api, PretendsPhone, HttpApiLike {
       for (final (i, n) in _names.indexed) if (phone || i.isEven || i == 3) f(path, '$n.${i % 5 == 4 ? 'mp4' : 'png'}', (i + 1) * (phone || i != 2 ? 734003 : 1200000), i * 3),
       f(path, 'notes.txt', 1200, 4),
       f(path, 'volume 1.cbz', 88 << 20, 8),
+      f(path, 'backup.zip', 88 << 20, 8),
+      f(path, 'letter.docx', 90000, 8),
+      f(path, 'setup.xyz', 90000, 8),
+      Entry(P.join(path, 'Nothing in it'), 'Nothing in it', true, -1, _d, full: false),
       Entry(P.join(path, '.hidden'), '.hidden', false, 3, _d, hidden: true),
     ], free: 812 << 30);
   }
@@ -87,7 +89,12 @@ class Demo implements Api, PretendsPhone, HttpApiLike {
   @override
   Uri raw(String path) => Uri.parse('http://127.0.0.1/none');
   @override
-  ImageProvider thumb(Entry e, int size) => _Pic(pics, e.name.hashCode.abs() % 6);
+  ImageProvider thumb(Entry e, int size) {
+    asked.add(size);
+    return _Pic(pics, e.name.length % 6);
+  }
+
+  final asked = <int>{};
   @override
   ImageProvider image(Entry e) => thumb(e, 0);
 

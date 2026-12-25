@@ -56,7 +56,9 @@ public sealed class PhoneServer
     private static Task Send(HttpContext c, object? v, int status = 200) { c.Response.StatusCode = status; c.Response.ContentType = "application/json; charset=utf-8"; c.Response.Headers.CacheControl = "no-store"; return JsonSerializer.SerializeAsync(c.Response.Body, v, Json, c.RequestAborted); }
     private static Task Fail(HttpContext c, string error, int status = 400) => Send(c, new { error }, status);
     private static string Q(HttpContext c, string k) => c.Request.Query[k].ToString();
-    private static object Dto(Entry e) => new { p = e.Path, n = e.Name, d = e.IsDir, s = e.Size, m = e.Modified.Year < 1980 ? 0 : new DateTimeOffset(e.Modified).ToUnixTimeMilliseconds(), h = e.Hidden };
+    private static object Dto(Entry e) => Dto(e, true);
+    /// <summary>f: whether a folder has something in it, so the phone can draw it with paper or empty.</summary>
+    private static object Dto(Entry e, bool full) => new { p = e.Path, n = e.Name, d = e.IsDir, s = e.Size, m = e.Modified.Year < 1980 ? 0 : new DateTimeOffset(e.Modified).ToUnixTimeMilliseconds(), h = e.Hidden, f = full };
 
     // what the phone sends
     private sealed record PairIn(string? Code, string? Device, string? Key, int Port);
@@ -90,10 +92,10 @@ public sealed class PhoneServer
         app.MapGet("/api/places", async (HttpContext c) => await Send(c, await Task.Run(Places)));
         app.MapPost("/api/list", async (HttpContext c) =>
         {
-            var r = await Body<ListIn>(c); if (r?.Path is not { } p) { await Fail(c, "Which folder?"); return; } var list = await Task.Run(() => { var l = new List<Entry>(); var todo = new Stack<string>(); todo.Push(p); while (todo.TryPop(out var f) && l.Count < 200_000) { c.RequestAborted.ThrowIfCancellationRequested(); try { foreach (var e in Fs.For(f).List(f)) { if (e.Name.StartsWith("~orbit-")) continue; if (r.Flat && e.IsDir) { if (!e.IsLink && !e.Hidden) todo.Push(e.Path); } else l.Add(e); } } catch when (f != p) { } } return l; });
-            long? free = await Task.Run(() => { try { return PathX.IsUsb(p) ? null : Fs.For(p).FreeSpace(PathX.IsLocal(p) ? PathX.Root(p) : p); } catch { return null; } }); await Send(c, new { path = p, parent = PathX.Parent(p), name = PathX.Parent(p) == PathX.ThisPc ? Tab.DriveName(p) : PathX.Name(p), free, items = list.Select(Dto) });
+            var r = await Body<ListIn>(c); if (r?.Path is not { } p) { await Fail(c, "Which folder?"); return; } var list = await Task.Run(() => { var l = new List<Entry>(); var todo = new Stack<string>(); todo.Push(p); while (todo.TryPop(out var f) && l.Count < 200_000) { c.RequestAborted.ThrowIfCancellationRequested(); try { if (f == PathX.ThisPc) { foreach (var d in DriveInfo.GetDrives()) try { if (d.IsReady) l.Add(new(d.Name, Tab.DriveName(d.Name), true, d.AvailableFreeSpace, default)); } catch { } continue; } foreach (var e in Fs.For(f).List(f)) { if (e.Name.StartsWith("~orbit-")) continue; if (r.Flat && e.IsDir) { if (!e.IsLink && !e.Hidden) todo.Push(e.Path); } else l.Add(e); } } catch when (f != p) { } } return l; });
+            long? free = await Task.Run(() => { try { return PathX.IsUsb(p) || p == PathX.ThisPc ? null : Fs.For(p).FreeSpace(PathX.IsLocal(p) ? PathX.Root(p) : p); } catch { return null; } }); await Send(c, new { path = p, parent = PathX.Parent(p), name = PathX.Parent(p) == PathX.ThisPc ? Tab.DriveName(p) : PathX.Name(p), free, items = await Task.Run(() => { var t = System.Diagnostics.Stopwatch.StartNew(); return list.Select(e => Dto(e, !e.IsDir || !PathX.IsLocal(e.Path) || t.ElapsedMilliseconds > 400 || !Folders.IsEmpty(e.Path))).ToList(); }) });
         });
-        app.MapGet("/api/thumb", async (HttpContext c) => { string p = Q(c, "path"); int.TryParse(Q(c, "size"), out int size); size = Math.Clamp(size, 32, 512); var j = await Task.Run(() => Thumb(p, size)); if (j is null) { c.Response.StatusCode = 404; return; } c.Response.ContentType = "image/jpeg"; c.Response.Headers.CacheControl = "private, max-age=86400"; await c.Response.Body.WriteAsync(j, c.RequestAborted); });
+        app.MapGet("/api/thumb", async (HttpContext c) => { string p = Q(c, "path"); int.TryParse(Q(c, "size"), out int size); size = Math.Clamp(size, 32, 1024); await Few.WaitAsync(c.RequestAborted); byte[]? j; try { j = await Task.Run(() => Thumb(p, size)); } finally { Few.Release(); } if (j is null) { c.Response.StatusCode = 404; return; } c.Response.ContentType = j[0] == 0x89 ? "image/png" : "image/jpeg"; c.Response.Headers.CacheControl = "private, max-age=86400"; await c.Response.Body.WriteAsync(j, c.RequestAborted); });
         app.MapGet("/api/raw", Raw);
         app.MapPost("/api/op", async (HttpContext c) =>
         {
@@ -130,9 +132,13 @@ public sealed class PhoneServer
         var pins = Ui(() => Settings.I.Pinned.ToList()); var drives = new List<object>(); foreach (var d in DriveInfo.GetDrives()) try { if (d.IsReady) drives.Add(new { path = d.Name, name = Tab.DriveName(d.Name), free = d.AvailableFreeSpace, total = d.TotalSize }); } catch { }
         return new { pinned = pins.Select(p => new { path = p, name = PathX.Parent(p) == PathX.ThisPc ? Tab.DriveName(p) : PathX.Name(p) }), folders = Shell.KnownFolders().Select(k => new { path = k.path, name = k.name }), drives, phones = ((Fs.Usb as UsbFs)?.Known() ?? new()).Select(p => new { path = "usb://" + p.key, name = p.name + " (cable)" }) };
     }
+    /// <summary>So a screenful of thumbnails doesn't start dozens at once.</summary>
+    private static readonly SemaphoreSlim Few = new(5);
+    /// <summary>Whether any of it can be seen through; that needs a PNG, as JPEG would make it black.</summary>
+    private static bool Clear(BitmapSource b) { if (b.Format != System.Windows.Media.PixelFormats.Bgra32 && b.Format != System.Windows.Media.PixelFormats.Pbgra32) return false; int w = b.PixelWidth; var px = new byte[w * b.PixelHeight * 4]; b.CopyPixels(px, w * 4, 0); for (int i = 3; i < px.Length; i += 4) if (px[i] < 250) return true; return false; }
     private static byte[]? Thumb(string path, int size)
     {
-        try { if (PathX.IsUsb(path)) return (Fs.Usb as UsbFs)?.Thumbnail(path); if (!PathX.IsLocal(path)) return null; BitmapSource? b = null; var t = new Thread(() => { try { b = Thumbs.FromWindows(path, size); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); if (!t.Join(8000) || b is null) return null; var e = new JpegBitmapEncoder { QualityLevel = 82 }; e.Frames.Add(BitmapFrame.Create(b)); using var m = new MemoryStream(); e.Save(m); return m.ToArray(); } catch { return null; }
+        try { if (PathX.IsUsb(path)) return (Fs.Usb as UsbFs)?.Thumbnail(path); if (!PathX.IsLocal(path)) return null; BitmapSource? b = null; var t = new Thread(() => { try { string ext = PathX.Ext(path); b = Papers.Has(ext, 256) ? Papers.Make(path, ext, size) : Thumbs.FromWindows(path, size); } catch { } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); if (!t.Join(8000) || b is null) return null; BitmapEncoder e = Clear(b) ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = 90 }; e.Frames.Add(BitmapFrame.Create(b)); using var m = new MemoryStream(); e.Save(m); return m.ToArray(); } catch { return null; }
     }
     private static async Task Raw(HttpContext c)
     {

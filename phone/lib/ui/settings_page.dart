@@ -45,6 +45,7 @@ class SettingsPage extends StatelessWidget {
         if (s['limitOn'] == true && on) _Limit((s['limitMb'] as num?)?.toDouble() ?? 20, (v) => set({'limitMb': v})),
         head('Appearance'),
         const ThemePicker(),
+        box('Yellow folders', "Like File Explorer. Off uses the theme's folder colour.", Store.I.get('yellow', true), (v) => Store.I.set('yellow', v)),
         ListTile(leading: const Icon(Icons.palette_outlined), title: const Text('Change any colour'), onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ColoursPage()))),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [const Text('Text size'), Expanded(child: Slider(min: .8, max: 1.4, divisions: 12, value: Look.I.scale.clamp(.8, 1.4), onChanged: Look.I.size)), Text('${(Look.I.scale * 100).round()}%', style: sec())])),
         head('Updates'),
@@ -200,7 +201,7 @@ class UpdateCard extends StatelessWidget {
         if (u.available && r!.notes.isNotEmpty && !u.busy) Padding(padding: const EdgeInsets.only(top: 6), child: Text(r.notes, style: sec(), maxLines: 10, overflow: TextOverflow.ellipsis)),
         if (u.phase == UpdatePhase.downloading) ...[
           const SizedBox(height: 10),
-          Row(children: [Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: f, minHeight: 8, backgroundColor: c('line')))), const SizedBox(width: 12), Text('${((f ?? 0) * 100).floor()}%', style: const TextStyle(fontWeight: FontWeight.w600))]),
+          Row(children: [Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: f, minHeight: 8, backgroundColor: c('line'), color: c('good')))), const SizedBox(width: 12), Text('${((f ?? 0) * 100).floor()}%', style: const TextStyle(fontWeight: FontWeight.w600))]),
           const SizedBox(height: 6),
           Text('${human(u.received)} of ${human(u.total)}  ·  ${human(u.speed)}/s', style: sec()),
           Text('${clock(u.elapsed.inMilliseconds / 1000)} elapsed  ·  ${u.timeLeft == null ? 'working out time left…' : '${clock(u.timeLeft!.inSeconds.toDouble())} left'}', style: sec()),

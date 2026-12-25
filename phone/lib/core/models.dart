@@ -1,10 +1,13 @@
 /// A file or folder, on the phone or the PC. Paths are Orbit's: `C:\…`, `usb://…`, or `wifi://this-phone/…` for the phone's own.
 class Entry {
-  Entry(this.path, this.name, this.isDir, this.size, this.modified, {this.hidden = false});
-  factory Entry.fromJson(Map m) => Entry(m['p'] as String, m['n'] as String, m['d'] == true, (m['s'] as num?)?.toInt() ?? -1, DateTime.fromMillisecondsSinceEpoch((m['m'] as num?)?.toInt() ?? 0), hidden: m['h'] == true);
+  Entry(this.path, this.name, this.isDir, this.size, this.modified, {this.hidden = false, this.full = true, this.total = 0});
+  factory Entry.fromJson(Map m) => Entry(m['p'] as String, m['n'] as String, m['d'] == true, (m['s'] as num?)?.toInt() ?? -1, DateTime.fromMillisecondsSinceEpoch((m['m'] as num?)?.toInt() ?? 0), hidden: m['h'] == true, full: m['f'] != false);
   final String path, name;
   final bool isDir, hidden;
-  final int size;
+
+  /// For a folder: whether there's something in it. For a drive, [size] is what's free and [total] all of it.
+  final bool full;
+  final int size, total;
   final DateTime modified;
   bool get dated => modified.year >= 1980;
   String get ext {
@@ -19,8 +22,8 @@ final _kinds = {
   for (final e in 'jpg jpeg jfif png gif bmp webp avif heic heif tif tiff svg psd'.split(' ')) e: 'picture',
   for (final e in 'mp4 m4v mkv webm mov avi wmv flv mpg mpeg 3gp'.split(' ')) e: 'video',
   for (final e in 'mp3 flac wav ogg opus m4a aac wma'.split(' ')) e: 'audio',
-  for (final e in 'txt md pdf doc docx xls xlsx ppt pptx csv rtf epub json xml html htm log ini'.split(' ')) e: 'document',
-  for (final e in 'zip rar 7z tar gz cbz cbr iso'.split(' ')) e: 'archive',
+  for (final e in 'txt md pdf doc docx docm dotx xls xlsx xlsm ppt pptx pptm ppsx odt ods odp csv rtf epub srt ass json xml html htm log ini'.split(' ')) e: 'document',
+  for (final e in 'zip rar 7z tar gz cbz cbr cb7 cbt iso'.split(' ')) e: 'archive',
   for (final e in 'exe msi bat cmd apk lnk'.split(' ')) e: 'program',
 };
 

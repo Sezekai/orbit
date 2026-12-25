@@ -24,7 +24,7 @@ class JobStrip extends StatelessWidget {
       child: InkWell(
         onTap: open,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          LinearProgressIndicator(value: j.state == 'Preparing' ? null : j.fraction.clamp(0, 1), minHeight: 3, backgroundColor: c('line')),
+          LinearProgressIndicator(value: j.state == 'Preparing' ? null : j.fraction.clamp(0, 1), minHeight: 3, backgroundColor: c('line'), color: c('good')),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
             child: Row(children: [
@@ -133,7 +133,7 @@ class _TransfersPageState extends State<TransfersPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Expanded(child: Text(j.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))), Text('${(j.fraction * 100).floor()}%', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))]),
         const SizedBox(height: 10),
-        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: j.state == 'Preparing' ? null : j.fraction.clamp(0, 1), minHeight: 8, backgroundColor: c('line'))),
+        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: j.state == 'Preparing' ? null : j.fraction.clamp(0, 1), minHeight: 8, backgroundColor: c('line'), color: c('good'))),
         const SizedBox(height: 10),
         Text(j.note.isNotEmpty ? j.note : j.current, style: sec(), maxLines: 2, overflow: TextOverflow.ellipsis),
         const SizedBox(height: 12),

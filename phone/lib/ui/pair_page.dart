@@ -67,7 +67,7 @@ class _PairPageState extends State<PairPage> {
     if (!mounted) return;
     if (bad == null) {
       Panes.I.renamePhone(was, Store.I.me);
-      if (Panes.I.list.length == 1 && Panes.I.now.mine) Panes.I.add('pc:');
+      if (Panes.I.list.every((p) => p.mine)) Panes.I.add('pc:', 0);
       await Native.askNotify().catchError((_) {});
       say('Paired with ${Store.I.link!.name}.');
       if (mounted) Navigator.pop(context);

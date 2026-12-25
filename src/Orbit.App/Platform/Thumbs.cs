@@ -153,11 +153,10 @@ public static class Thumbs
     {
         if (Trimmed(path, size) is not { } own) return null; byte[] plain;
         lock (Plain) if (!Plain.TryGetValue(size, out plain!)) { string none = Path.Combine(Path.GetTempPath(), "Orbit", "empty"); Directory.CreateDirectory(none); Plain[size] = plain = Trimmed(none, size)?.px ?? Array.Empty<byte>(); }
-        if (own.px.AsSpan().SequenceEqual(plain) && !IsEmpty(path)) return null;
+        if (own.px.AsSpan().SequenceEqual(plain) && !Folders.IsEmpty(path)) return null;
         var c = BitmapSource.Create(own.w, own.h, 96, 96, PixelFormats.Pbgra32, null, own.px, own.w * 4); c.Freeze(); return c;
     }
     private static readonly Dictionary<int, byte[]> Plain = new();
-    private static bool IsEmpty(string path) { try { return !new System.IO.Enumeration.FileSystemEnumerable<bool>(path, (ref System.IO.Enumeration.FileSystemEntry e) => true, new EnumerationOptions { AttributesToSkip = FileAttributes.Hidden | FileAttributes.System }).Any(); } catch { return false; } }
     /// <summary>The icon without the empty space around it, so it can fill its box.</summary>
     private static (byte[] px, int w, int h)? Trimmed(string path, int size)
     {

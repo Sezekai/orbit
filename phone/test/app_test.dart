@@ -10,9 +10,13 @@ import 'package:orbit/core/conn.dart';
 import 'package:orbit/core/models.dart';
 import 'package:orbit/core/store.dart';
 import 'package:orbit/main.dart';
+import 'package:orbit/ui/files_page.dart';
 import 'package:orbit/ui/look.dart';
 import 'package:orbit/ui/pair_page.dart';
 import 'package:orbit/ui/panes.dart';
+import 'package:orbit/ui/tabs_page.dart';
+import 'package:orbit/ui/tiles.dart';
+import 'package:orbit/ui/viewer.dart';
 
 import 'demo.dart';
 
@@ -83,6 +87,15 @@ void main() {
     await open(t);
     expect(find.text('Camera'), findsOneWidget);
     expect(find.text('.hidden'), findsNothing);
+    // laid out like the PC: the columns fill the width, and rows are as close above as the files are beside each other
+    final g = t.state<TilesState>(find.byType(Tiles));
+    expect((g.pitch * g.cols - 392).abs() < 1, true);
+    expect(g.rowPics.any((p) => p < g.size * .9), true);
+    for (var r = 0; r < g.rows.length; r++) {
+      expect(g.rows[r] - g.rowPics[r], lessThan(3 * 17 + 16));
+    }
+    // sharp: at least as many pixels as the screen shows
+    expect(demo.asked.reduce((a, b) => a < b ? a : b), greaterThanOrEqualTo(g.size.floor()));
     await shot(t, '01-pictures');
     await t.longPress(find.text('Camera'));
     await t.pump();
@@ -97,6 +110,119 @@ void main() {
     await t.pumpAndSettle();
     expect(demo.calls, [r'move 2 E:\Pictures']);
     expect(Panes.I.now.selected, isEmpty);
+  });
+
+  testWidgets('names wrap like on the PC, three lines at most', (t) async {
+    final n = Names(TextScaler.noScaling);
+    expect(n.lines('Camera', 110), ['Camera']);
+    expect(n.lines('Edited Photos and Their Original Files', 110).length, greaterThan(1));
+    final long = n.lines('__akagi_mako_ballroom_e_youkoso_drawn_by_yijian_ma__1701b7de8a2b177c.jpg', 110);
+    expect(long.length, 3);
+    expect(long.last.endsWith('…'), true);
+  });
+
+  testWidgets('opens with the PC in one tab and the phone in the other', (t) async {
+    await t.runAsync(demo.paint);
+    Store.I.link = PcLink(id: 'x', name: 'IDEAPAD', ip: '127.0.0.1', port: 1, token: 't', phoneId: 'me');
+    addTearDown(() => Store.I.link = null);
+    // a week later: whatever was open before, it starts again from the PC and the phone
+    Store.I.prefs = {'panes': [for (final p in [r'E:\A', r'E:\B', 'wifi://me/DCIM']) {'path': p, 'grid': true}], 'active': 1, 'left': DateTime.now().subtract(const Duration(days: 7)).millisecondsSinceEpoch};
+    Panes.I.load();
+    expect(Panes.I.list.map((p) => p.path), ['pc:', 'wifi://me']);
+    expect(Panes.I.active, 0);
+    // a minute later: Android had closed it, so it comes back as it was
+    Store.I.prefs['panes'] = [for (final p in [r'E:\A', r'E:\B', 'wifi://me/DCIM']) {'path': p, 'grid': true}];
+    Store.I.prefs['left'] = DateTime.now().subtract(const Duration(minutes: 1)).millisecondsSinceEpoch;
+    Panes.I.load();
+    expect(Panes.I.list.length, 3);
+    expect(Panes.I.active, 1);
+    await open(t, panes: [Pane('pc:'), Pane('wifi://me', grid: true)]);
+    // This PC lists its drives straight away
+    expect(find.text("This folder can't be shown"), findsNothing);
+    expect(find.text('Art (E:)'), findsOneWidget);
+    expect(find.textContaining('% full'), findsWidgets);
+    // only the open tab has its name
+    expect(find.text('This PC'), findsOneWidget);
+    expect(find.text('This phone'), findsNothing);
+    await shot(t, '00-opens');
+  });
+
+  testWidgets('many tabs never scroll, and can be seen and closed', (t) async {
+    await t.runAsync(demo.paint);
+    await open(t, size: const Size(353, 790), panes: [for (var i = 0; i < 9; i++) Pane(i.isEven ? 'E:\\Pictures\\A long folder name $i' : 'wifi://me/DCIM$i', grid: true)]);
+    Panes.I.show(4);
+    await t.pumpAndSettle();
+    expect(find.descendant(of: find.byType(FilesPage), matching: find.byWidgetPredicate((w) => w is ListView && w.scrollDirection == Axis.horizontal)), findsNothing);
+    await shot(t, '22-many-tabs');
+    await t.tap(find.byTooltip('View tabs'));
+    await t.pumpAndSettle();
+    await shot(t, '23-view-tabs');
+    await t.tap(find.byTooltip('Close DCIM1'));
+    await t.pumpAndSettle();
+    expect(Panes.I.list.length, 8);
+    expect(Panes.I.now.path, contains('name 4'));
+    await t.fling(find.text('A long folder name 0'), const Offset(-300, 0), 1500);
+    await t.pumpAndSettle();
+    expect(Panes.I.list.length, 7);
+    await t.tap(find.text('DCIM3'));
+    await t.pumpAndSettle();
+    expect(Panes.I.now.path, 'wifi://me/DCIM3');
+    expect(find.byType(TabsPage), findsNothing);
+  });
+
+  testWidgets('swiping down closes a picture; a small nudge or a pinch does not', (t) async {
+    await t.runAsync(demo.paint);
+    await open(t);
+    await t.tap(find.text('art_10.png'));
+    await t.pumpAndSettle();
+    expect(find.byType(Viewer), findsOneWidget);
+    await t.drag(find.byType(Viewer), const Offset(0, 60));
+    await t.pumpAndSettle();
+    expect(find.byType(Viewer), findsOneWidget);
+    await t.fling(find.byType(Viewer), const Offset(-300, 0), 1200);
+    await t.pumpAndSettle();
+    expect(find.byType(Viewer), findsOneWidget);
+    // two fingers moving apart up and down zoom, and then dragging moves the picture
+    final a = await t.startGesture(const Offset(200, 400)), b = await t.startGesture(const Offset(200, 440));
+    for (var i = 0; i < 10; i++) {
+      await a.moveBy(const Offset(0, -12));
+      await b.moveBy(const Offset(0, 12));
+      await t.pump();
+    }
+    await a.up();
+    await b.up();
+    await t.pumpAndSettle();
+    expect(find.byType(Viewer), findsOneWidget);
+    await t.drag(find.byType(Viewer), const Offset(0, 300));
+    await t.pumpAndSettle();
+    expect(find.byType(Viewer), findsOneWidget);
+    Navigator.of(t.element(find.byType(Viewer))).pop();
+    await t.pumpAndSettle();
+    await t.tap(find.text('art_10.png'));
+    await t.pumpAndSettle();
+    final g = await t.startGesture(const Offset(200, 300));
+    for (var i = 0; i < 10; i++) {
+      await g.moveBy(const Offset(0, 22));
+      await t.pump();
+    }
+    await shot(t, '24-swiping-down');
+    await g.up();
+    await t.pumpAndSettle();
+    expect(find.byType(Viewer), findsNothing);
+    expect(find.text('Camera'), findsOneWidget);
+  });
+
+  testWidgets('the phone list, and folders in the theme colour', (t) async {
+    await t.runAsync(demo.paint);
+    await open(t, size: const Size(353, 790), panes: [Pane(r'E:\Pictures'), Pane('wifi://me')]);
+    await shot(t, '25-list');
+    Store.I.prefs['yellow'] = false;
+    Look.I.use('Midnight blue');
+    await open(t, size: const Size(353, 790), panes: [Pane(r'E:\Pictures', grid: true)]);
+    await t.drag(find.byType(ListView).first, const Offset(0, -250));
+    await t.pumpAndSettle();
+    await shot(t, '26-own-folders');
+    Look.I.use('Dark grey');
   });
 
   testWidgets('swiping goes to the next pane, and folders open and go back', (t) async {

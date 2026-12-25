@@ -21,6 +21,7 @@ Future<void> main() async {
   Store.I.load((await getApplicationSupportDirectory()).path);
   await Native.start().catchError((_) {});
   AppUpdater.setUp(const UpdateConfig(appName: 'Orbit', repo: 'Sezekai/orbit', current: appVersion));
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
   Look.I.load();
   Panes.I.load();
   await PhoneServer.I.start();
@@ -67,7 +68,10 @@ class _ShellState extends State<Shell> {
           if (p.mine) unawaited(p.load(quiet: true));
         }
       },
-      onPause: Conn.I.sleep,
+      onPause: () {
+        Conn.I.sleep();
+        Panes.I.leaving();
+      },
     );
     Conn.I.addListener(_look);
   }
