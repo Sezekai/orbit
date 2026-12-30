@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:orbit/ui/files_page.dart';
 import 'package:orbit/ui/look.dart';
 import 'package:orbit/ui/pair_page.dart';
 import 'package:orbit/ui/panes.dart';
+import 'package:orbit/ui/settings_page.dart';
 import 'package:orbit/ui/tabs_page.dart';
 import 'package:orbit/ui/tiles.dart';
 import 'package:orbit/ui/viewer.dart';
@@ -339,6 +341,53 @@ void main() {
     await t.tap(find.text('Fix the names and try again'));
     await t.pumpAndSettle();
     expect(demo.calls, ['fix 1']);
+  });
+
+  testWidgets("an update that can't be started says why, and can be tried again", (t) async {
+    await t.runAsync(demo.paint);
+    final dir = Directory.systemTemp.createTempSync('orbit-update');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final app = Directory('${dir.path}/Orbit/App')..createSync(recursive: true);
+    File('${app.path}/app-info.json').writeAsStringSync('{}');
+    // a real download from a stand-in for GitHub; then the install fails, as there's no PowerShell here
+    final zip = Archive();
+    for (final (n, s) in [('app-info.json', '{"version":"9.9.9"}'), (File(Platform.resolvedExecutable).uri.pathSegments.last, 'x'), ('apply-update.ps1', 'x')]) {
+      zip.add(ArchiveFile.string('Orbit/App/$n', s));
+    }
+    final bytes = ZipEncoder().encodeBytes(zip), was = HttpOverrides.current, u = AppUpdater.I;
+    addTearDown(() {
+      HttpOverrides.global = was;
+      u
+        ..testAppFolder = null
+        ..api = ''
+        ..error = null
+        ..step = ''
+        ..resetForScreenshot();
+    });
+    await t.runAsync(() async {
+      HttpOverrides.global = null;
+      final web = await HttpServer.bind('127.0.0.1', 0);
+      web.listen((r) {
+        r.uri.path == '/release' ? r.response.write('{"tag_name":"v9.9.9","assets":[{"name":"Orbit-v9.9.9-windows.zip","size":${bytes.length},"browser_download_url":"http://127.0.0.1:${web.port}/zip"}]}') : r.response.add(bytes);
+        r.response.close();
+      });
+      u
+        ..testAppFolder = app.path
+        ..api = 'http://127.0.0.1:${web.port}/release';
+      await u.check();
+      expect(await u.download(), true, reason: '${u.error}');
+      await web.close(force: true);
+    });
+    await open(t, home: MaterialApp(theme: Look.I.theme(), home: const Scaffold(body: UpdateCard())));
+    expect(find.text('Install'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.text('Install'));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+      await t.pumpAndSettle();
+      expect(find.textContaining("The update couldn't be started"), findsOneWidget);
+      expect(find.text('Install'), findsOneWidget);
+    }
+    await shot(t, '27-install-failed');
   });
 
   testWidgets('settings, themes and an update downloading', (t) async {

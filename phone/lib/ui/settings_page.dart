@@ -191,6 +191,13 @@ class _PickerState extends State<_Picker> {
 /// Checks, downloads (with a bar, percentage, time gone and time left) and opens Android's installer.
 class UpdateCard extends StatelessWidget {
   const UpdateCard({super.key});
+
+  /// When the installer can't be opened, the reason is shown and Install stays, as the download is still there and checked.
+  static Future<void> _install() async {
+    final u = AppUpdater.I;
+    if (!await u.install() && u.phase == UpdatePhase.failed) u.phase = UpdatePhase.ready;
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: AppUpdater.I, builder: (_, _) {
     final u = AppUpdater.I, r = u.latest, f = u.fraction;
@@ -209,7 +216,7 @@ class UpdateCard extends StatelessWidget {
         if (u.error != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(u.error!, style: TextStyle(color: c('bad')))),
         const SizedBox(height: 10),
         Wrap(spacing: 8, children: [
-          if (u.ready) FilledButton(onPressed: u.install, child: const Text('Install')),
+          if (u.ready) FilledButton(onPressed: _install, child: const Text('Install')),
           if (u.available && !u.ready && !u.busy) FilledButton(onPressed: u.download, child: Text('Download (${human(r!.size)})')),
           if (u.busy) OutlinedButton(onPressed: u.cancel, child: const Text('Stop')),
           if (!u.busy) OutlinedButton(onPressed: u.checking ? null : u.check, child: const Text('Check now')),

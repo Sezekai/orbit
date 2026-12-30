@@ -54,7 +54,9 @@ public partial class App : Application
     public static void Front() { if (Current.MainWindow is not { } w) return; w.Show(); if (w.WindowState == WindowState.Minimized) w.WindowState = Settings.I.Maximised ? WindowState.Maximized : WindowState.Normal; w.Activate(); w.Topmost = true; w.Topmost = false; }
 
     private static bool _cleaned;
-    public static void CleanUp() { if (_cleaned || SelfTest) return; _cleaned = true; Settings.I.SaveNow(); Themes.SaveStore(); _ = Server.Stop(); if (_tray is { } t) { t.Visible = false; t.Dispose(); } try { File.Delete(Flag); } catch { } try { InstallOnQuit?.Invoke(); } catch (Exception e) { Log.Error("The update couldn't start: " + e.Message); } }
+    public static void CleanUp() { if (_cleaned || SelfTest) return; _cleaned = true; Settings.I.SaveNow(); Themes.SaveStore(); _ = Server.Stop(); if (_tray is { } t) { t.Visible = false; t.Dispose(); } try { File.Delete(Flag); } catch { } InstallOnTheWayOut(); }
+    /// <summary>"When I quit": nobody is there to see a message any more, so an error goes in the log.</summary>
+    public static void InstallOnTheWayOut() { try { InstallOnQuit?.Invoke(); } catch (Exception e) { Log.Error("The update couldn't be installed: " + e.Message); } }
     public static void Restart() { CleanUp(); try { _only?.ReleaseMutex(); } catch { } _only?.Dispose(); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false })?.Dispose(); Current.Shutdown(0); }
 
     // ---- the icon beside the clock ----
